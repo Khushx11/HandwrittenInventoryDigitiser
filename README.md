@@ -9,7 +9,7 @@ Turn ruled stocktake sheets into source-linked inventory records. Upload a photo
 
 Load a labelled stocktake sheet, inspect a source crop, and review the row before export.
 
-[Watch the 15-second captioned walkthrough](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
+[Watch the 74-second captioned walkthrough from upload to export](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
 
 [![Handwritten Inventory Sheet Digitiser displaying a selected row and its source crops](docs/demo/preview.png)](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
 
@@ -37,7 +37,8 @@ Open <http://127.0.0.1:8013>. The first setup downloads checksum-verified MNIST 
 1. Choose **Load labelled example** or upload a PNG, JPEG or WebP up to 10 MB. Sheets need two ruled columns, a header and a final total row. The total cell may be blank. Correct orientation or perspective before extraction.
 2. Select a row to inspect its aligned cell crops. The original scan remains available alongside the corrected view. If the models disagree, the UI shows both readings and leaves the disputed field empty. Each new sheet records the model identifiers used.
 3. Correct and approve each count, or exclude a blank, crossed-out or duplicate row with a reason. Any exclusion can be reopened. The app allows one approved row per SKU per sheet. If repeated counts represent distinct stock, reconcile them against the source and record the decision before approving one combined count and excluding the component rows.
-4. Confirm the printed total where available, then export. Filenames and CSV records distinguish **partial**, **unreconciled**, **mismatch** and **reconciled** states. A total mismatch requires explicit confirmation for the current sheet revision. JSON includes unresolved and excluded row IDs, exclusion reasons and model identifiers.
+4. Confirm the printed total where available, then export. **Reconciled** means the approved counts match a reviewer-confirmed total. **OCR-match** means they match the recognised total and still need a human total check. **Partial** means rows remain unresolved. **Unreconciled** means all rows are resolved and the comparison total is unavailable. **Mismatch** means the totals differ and requires confirmation for that sheet revision.
+5. CSV requires at least one approved count. Its rows include the export status, stated total and total source. JSON is available for a sheet with zero approvals and includes the unresolved and excluded row IDs, exclusion reasons and model identifiers.
 
 All scans and review history stay in the local workspace under `runtime/` by default. CSV preserves SKU strings on disk. When importing into a spreadsheet, select text for SKU so that leading zeros survive.
 
