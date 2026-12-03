@@ -30,7 +30,7 @@ def check_sheet_switch(page, url):
     page.get_by_label("Example condition").select_option("crossed-out")
     page.get_by_role("button", name="Load labelled example").click()
     expect(page.locator("#download-json")).not_to_have_attribute("href", previous)
-    target = page.get_by_role("button", name=re.compile(r"Row 4 .*unreadable"))
+    target = page.get_by_role("button", name=re.compile(r"Row 4 .*unreadable", re.IGNORECASE))
     expect(target).to_be_visible()
     expect(page.locator("#download-csv")).to_have_attribute("aria-disabled", "true")
     old_json = page.locator("#download-json").get_attribute("href")
@@ -57,6 +57,8 @@ def check_sheet_switch(page, url):
     expect(page.locator("body")).to_have_attribute("data-review-held", "true")
     page.get_by_label("Example condition").select_option("blur")
     page.get_by_role("button", name="Load labelled example").click()
+    expect(page.locator("#sheet-heading")).to_have_text("blur.png")
+    expect(page.locator("#download-json")).to_have_attribute("href", re.compile(r"/api/sheets/[0-9a-f]{32}/json"))
     expect(page.locator("#download-json")).not_to_have_attribute("href", old_json)
     new_json = page.locator("#download-json").get_attribute("href")
     page.evaluate("""async () => {
@@ -67,13 +69,112 @@ def check_sheet_switch(page, url):
     expect(page.locator("#download-csv")).to_have_attribute("aria-disabled", "true")
     assert page.request.get(url.rstrip("/") + old_json).json()["approved"][0]["sku"] == "0642"
     assert not page.request.get(url.rstrip("/") + new_json).json()["approved"]
+    expect(page.locator(".sheet-tab")).to_have_count(2)
+    page.get_by_label("Example condition").select_option("blur")
+    page.get_by_role("button", name="Load labelled example").click()
+    expect(page.locator("#status")).to_contain_text("duplicate of")
+    expect(page.locator(".sheet-tab")).to_have_count(2)
+
+
+def check_session(page, url, root):
+    page.goto(url)
+    page.get_by_role("button", name="Start new session").click()
+    inputs = [root / "examples/ambiguous.png"]
+    upload = page.request.get(url.rstrip("/") + "/api/example/blur")
+    assert upload.ok
+    page.locator("#file").set_input_files([
+        {"name": "count-a.png", "mimeType": "image/png", "buffer": inputs[0].read_bytes()},
+        {"name": "count-b.png", "mimeType": "image/png", "buffer": upload.body()},
+    ])
+    page.get_by_role("button", name="Extract counts").click()
+    expect(page.locator(".sheet-tab")).to_have_count(2, timeout=30000)
+    expect(page.locator("#status")).to_contain_text("Extraction complete")
+    expect(page.locator("#session-duplicates")).to_be_visible()
+    for name in ("count-a.png", "count-b.png"):
+        page.get_by_role("button", name=re.compile(name)).click()
+        expect(page.locator("#sheet-heading")).to_have_text(name)
+        page.get_by_label("Filter rows").select_option("all")
+        page.get_by_role("button", name=re.compile(r"Row 1 ·")).click()
+        page.get_by_label("SKU", exact=True).fill("0074")
+        page.get_by_label("Quantity", exact=True).fill("0")
+        page.get_by_role("button", name="Approve row").click()
+        expect(page.locator("#row-state")).to_have_text("Approved")
+        page.get_by_role("button", name=re.compile(r"Row 2 ·")).click()
+        page.get_by_label("SKU", exact=True).fill("0074")
+        expect(page.locator("#field-message")).to_contain_text("Already approved on this sheet")
+        expect(page.get_by_role("button", name="Approve row")).to_be_disabled()
+    page.reload()
+    expect(page.locator(".sheet-tab")).to_have_count(2)
+    expect(page.locator("#session-summary")).to_contain_text("2 approved rows")
+    page.get_by_label("Repeated SKU", exact=True).select_option("0074")
+    page.get_by_role("button", name="Review across sheets").click()
+    expect(page.get_by_role("button", name="Keep counts separate")).to_be_disabled()
+    page.get_by_label("I verified these are distinct counts.").check()
+    page.get_by_role("button", name="Keep counts separate").click()
+    expect(page.locator("#status")).to_contain_text("Verified separate counts for SKU 0074")
+    page.locator("#export-menu summary").click()
+    page.get_by_role("button", name="Export session CSV").click()
+    expect(page.get_by_role("dialog", name="Confirm export")).to_be_visible()
+    page.locator("#confirm-check").check()
+    with page.expect_download() as downloaded:
+        page.get_by_role("button", name="Confirm", exact=True).click()
+    assert downloaded.value.suggested_filename == "stocktake-session-incomplete.csv"
+    rows = list(csv.DictReader(StringIO(downloaded.value.path().read_text())))
+    assert {row["filename"] for row in rows} == {"count-a.png", "count-b.png"}
+    assert {row["sku"] for row in rows} == {"0074"}
+    assert len({row["sheet_id"] for row in rows}) == 2
+    assert all(row["repeated_across_sheets"] == "true" and row["repeated_sku_confirmed_distinct"] == "true" for row in rows)
+    with page.expect_download() as report:
+        page.get_by_role("button", name="Export session report").click()
+    assert "Reviewer confirmation" in report.value.path().read_text()
+    assert "Repeated SKU across sheets" in report.value.path().read_text()
+    page.evaluate("() => { window.print = () => { document.body.dataset.printed = 'yes'; }; }")
+    page.get_by_role("button", name="Print review record").click()
+    expect(page.locator("body")).to_have_attribute("data-printed", "yes")
+    page.emulate_media(media="print")
+    expect(page.get_by_role("heading", name="Stocktake verification record")).to_be_visible()
+    page.emulate_media(media="screen")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("navigation", name="Mobile workspace").get_by_role("button", name="Inspect").click()
+    expect(page.locator("#sheet")).to_be_visible()
+    page.get_by_role("navigation", name="Mobile workspace").get_by_role("button", name="Review").click()
+    page.get_by_label("Filter rows").select_option("all")
+    page.get_by_role("button", name=re.compile(r"Row 1 ·")).click()
+    expect(page.locator("#mobile-crops canvas").first).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def check_disagreement(page, url):
+    page.goto(url)
+    page.get_by_role("button", name="Start new session").click()
+
+    def disputed_response(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        response = route.fetch()
+        payload = response.json()
+        row = payload["report"]["rows"][0]
+        row["count"].update(raw="12", comparison_raw="17", model_disagreement=True)
+        row["flags"].append("Quantity model disagreement")
+        route.fulfill(response=response, json=payload)
+
+    page.route("**/api/sheets", disputed_response)
+    page.get_by_role("button", name="Load labelled example").click()
+    expect(page.locator("#status")).to_contain_text("Extraction complete", timeout=30000)
+    page.get_by_label("Filter rows").select_option("disagreement")
+    expect(page.locator(".row-button")).to_have_count(1)
+    page.locator(".row-button").click()
+    expect(page.get_by_label("Quantity", exact=True)).to_have_value("")
+    expect(page.locator("#model-comparison")).to_contain_text("Primary 12 · Second 17")
+    expect(page.get_by_role("button", name="Approve row")).to_be_disabled()
 
 
 def run(url, record, check_touching=False):
     root = Path(__file__).resolve().parents[1]
     with sync_playwright() as runner:
         browser = runner.chromium.launch()
-        options = {"viewport": {"width": 1280, "height": 900}, "accept_downloads": True}
+        options = {"viewport": {"width": 1440, "height": 900}, "accept_downloads": True}
         if record:
             options.update(record_video_dir=record, record_video_size=options["viewport"], bypass_csp=True)
         context = browser.new_context(**options)
@@ -85,7 +186,7 @@ def run(url, record, check_touching=False):
         page.get_by_role("button", name="Extract counts").click()
         expect(page.get_by_text("Extraction complete", exact=False)).to_be_visible(timeout=30_000)
         caption(page, "The sheet is aligned and recognised locally. Each row retains its OCR output and source cells.", 11, record)
-        page.get_by_label("Flagged only").check()
+        page.get_by_label("Filter rows").select_option("attention")
         target = page.get_by_role("button", name="Row 4", exact=False)
         expect(target).to_contain_text("unreadable")
         if record:
@@ -105,6 +206,7 @@ def run(url, record, check_touching=False):
         page.get_by_label("Printed total", exact=True).fill("80")
         page.get_by_role("button", name="Confirm total", exact=True).click()
         expect(page.get_by_text("Confirmed total 80", exact=False)).to_be_visible()
+        page.locator("#export-menu summary").click()
         page.get_by_role("link", name="Export CSV").scroll_into_view_if_needed()
         with page.expect_download() as download:
             page.get_by_role("link", name="Export CSV").click()
@@ -114,7 +216,8 @@ def run(url, record, check_touching=False):
         assert [rows[0][key] for key in ("row", "sku", "quantity")] == ["4", "0642", "13"], rows
         if not record:
             page.get_by_role("button", name="Row 3", exact=False).click()
-            page.get_by_label("Exclusion reason").fill("Blank line confirmed against source")
+            page.get_by_label("Exclusion reason").select_option("Blank")
+            page.get_by_label("Review note").fill("Confirmed against source")
             page.get_by_role("button", name="Exclude row").click()
             expect(page.get_by_text("Row excluded.", exact=True)).to_be_visible()
         caption(page, "Export contains the approved count. Unresolved rows remain visible in the workspace and JSON export.", 15, record)
@@ -122,22 +225,26 @@ def run(url, record, check_touching=False):
         expect(page.get_by_text("5 unresolved" if record else "4 unresolved", exact=False)).to_be_visible()
         expect(page.get_by_text("Confirmed total 80", exact=False)).to_be_visible()
         if not record:
-            page.get_by_label("Flagged only").uncheck()
+            page.get_by_label("Filter rows").select_option("all")
             for number in (1, 2, 5, 6):
                 page.get_by_role("button", name=f"Row {number}", exact=False).click()
-                page.get_by_label("Exclusion reason").fill("Synthetic mismatch test: deliberately omit this row")
+                page.get_by_label("Exclusion reason").select_option("Other")
+                page.get_by_label("Review note").fill("Synthetic mismatch test: deliberately omit this row")
                 page.get_by_role("button", name="Exclude row").click()
                 expect(page.get_by_text("Row excluded.", exact=True)).to_be_visible()
             expect(page.get_by_text("Export: mismatch", exact=False)).to_be_visible()
-            csv_link = page.get_by_role("link", name="Export CSV")
+            csv_link = page.locator("#download-csv")
             href = csv_link.get_attribute("href")
             assert href
             blocked = page.request.get(url.rstrip("/") + href)
             assert blocked.status == 409
             assert page.request.get(url.rstrip("/") + href + "?confirm_revision=0").status == 409
-            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#export-menu summary").click()
+            csv_link.click()
+            expect(page.get_by_role("button", name="Confirm", exact=True)).to_be_disabled()
+            page.locator("#confirm-check").check()
             with page.expect_download() as confirmed:
-                csv_link.click()
+                page.get_by_role("button", name="Confirm", exact=True).click()
             assert confirmed.value.suggested_filename == "stocktake-mismatch.csv"
             row = next(csv.DictReader(StringIO(confirmed.value.path().read_text())))
             assert row["export_status"] == "mismatch" and row["total_difference"] == "-67"
@@ -145,7 +252,10 @@ def run(url, record, check_touching=False):
             page.get_by_role("button", name="Load labelled example").click()
             expect(page.get_by_text("Soft edges detected.", exact=False)).to_be_visible(timeout=20_000)
         if not record and not check_touching:
+            page.get_by_role("button", name="Start new session").click()
             check_sheet_switch(page, url)
+            check_session(context.new_page(), url, root)
+            check_disagreement(context.new_page(), url)
         if check_touching:
             page.get_by_label("Example condition").select_option("crowded")
             page.get_by_role("button", name="Load labelled example").click()

@@ -22,6 +22,11 @@ from .store import Store
 
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
+ASSETS.update({
+    f"/ibm-plex-{family}-latin-{weight}-normal.woff2": (
+        f"ibm-plex-{family}-latin-{weight}-normal.woff2", "font/woff2")
+    for family in ("sans", "mono") for weight in (400, 500, 600)
+})
 SHEET = re.compile(r"/api/sheets/([a-f0-9]{32})(?:/(image|original|review|json|csv))?")
 LIMIT = 15_000_000
 EXAMPLES = {"crossed-out", "blur", "heavy-blur", "faint", "crowded", "shadow", "low-resolution"}
@@ -75,7 +80,7 @@ def handler_for(store, classifier=None):
             try:
                 if self.path in ASSETS:
                     name, content_type = ASSETS[self.path]
-                    self.send(files("inventory").joinpath("web", name).read_bytes(), content_type+"; charset=utf-8")
+                    self.send(files("inventory").joinpath("web", name).read_bytes(), content_type if content_type == "font/woff2" else content_type + "; charset=utf-8")
                 elif self.path == "/api/example":
                     self.send(png(sheet(stress="crossed-out")[0]), "image/png")
                 elif self.path.startswith("/api/example/"):

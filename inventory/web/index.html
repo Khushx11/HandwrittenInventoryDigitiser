@@ -1,75 +1,145 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-AU">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Handwritten Inventory Sheet Digitiser</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
-<body>
-  <main>
-    <header><p class="brand">Handwritten Inventory Sheet Digitiser</p><h1>Verify a stocktake sheet</h1><p>Load a stocktake photo or try a labelled sample. Check each count against its source cell before exporting.</p></header>
-    <section class="panel receiving" aria-label="Import stocktake sheet">
-      <form id="upload">
-        <label>Stocktake image<input type="file" id="file" accept="image/png,image/jpeg,image/webp"></label>
-        <label>Orientation<select id="rotation"><option value="0">As uploaded</option><option value="90">90° left</option><option value="180">180°</option><option value="270">90° right</option></select></label>
-        <label>Recognition method<select id="strategy"><option value="cell">Cell-first</option><option value="page">Page-first baseline</option></select></label>
-        <button type="submit" class="primary" id="process">Extract counts</button>
-        <label>Example condition<select id="example-condition">
-          <option value="crossed-out">Crossed-out count</option>
-          <option value="blur">Blurred photo</option>
-          <option value="heavy-blur">Severely blurred photo</option>
-          <option value="faint">Faint handwriting</option>
-          <option value="crowded">Crowded digits</option>
-          <option value="shadow">Uneven lighting</option>
-          <option value="low-resolution">Low resolution</option>
-        </select></label>
-        <button type="button" id="example">Load labelled example</button>
-      </form>
-      <details id="perspective" hidden><summary>Correct perspective with four corners</summary>
-        <p id="corner-help">Click the page corners clockwise from the top left. Keyboard users can enter pixel coordinates below.</p>
-        <img id="input-preview" alt="Source image for selecting page corners">
-        <label>Corner coordinates<textarea id="corners" rows="2" placeholder="[[x1,y1],[x2,y2],[x3,y3],[x4,y4]]"></textarea></label>
-      </details>
-      <p id="status" role="status"></p>
-    </section>
-    <section id="workspace" hidden>
-      <div class="panel toolbar">
-        <div><div id="stats"></div><small id="model-provenance"></small></div>
-        <form id="total-form" class="edits">
-          <label>Printed total<input id="total" inputmode="numeric" pattern="[0-9]{1,8}" required></label>
-          <button type="submit">Confirm total</button>
+<body data-step="session">
+  <a class="skip" href="#source-view">Skip to source viewer</a>
+  <header class="command">
+    <div class="brand"><span class="barcode" aria-hidden="true"></span>Stocktake / Verify</div>
+    <label class="session-name"><span class="sr-only">Session name</span><input id="session-name" maxlength="80"></label>
+    <span id="sheet-state" class="chip">Draft</span>
+    <span id="session-progress" class="command-progress"></span>
+    <span id="command-model" class="command-model mono"></span>
+    <span class="local-chip">Local only</span>
+    <button id="rail-toggle" class="quiet" type="button" aria-controls="session-rail" aria-expanded="false">Sheets</button>
+    <button id="inspector-toggle" class="quiet" type="button" aria-controls="review-inspector" aria-expanded="false">Review</button>
+    <button id="help-button" class="quiet" type="button">Help</button>
+  </header>
+  <nav class="steps" aria-label="Mobile workspace">
+    <button type="button" data-step="session" aria-current="step">Session</button><button type="button" data-step="inspect">Inspect</button><button type="button" data-step="review">Review</button><button type="button" data-step="export">Export</button>
+  </nav>
+  <main class="desk">
+    <aside id="session-rail" class="rail" aria-label="Session">
+      <div class="eyebrow">Session register</div><h1>Verify a stocktake sheet</h1>
+      <p id="session-summary"></p>
+      <p id="session-duplicates" class="warning" hidden></p>
+      <div id="duplicate-review" hidden><label for="duplicate-sku">Repeated SKU</label><select id="duplicate-sku"></select><button id="review-duplicate" type="button">Review across sheets</button></div>
+      <div id="sheet-queue" class="sheet-queue" aria-label="Sheets in this session"></div>
+      <button id="new-session" class="quiet" type="button">Start new session</button>
+      <select id="session-register" aria-label="Open saved session" hidden></select>
+      <section class="rail-section" aria-label="Import stocktake sheet">
+        <h2>Add sheets</h2>
+        <form id="upload">
+          <label for="file">Stocktake image</label><input type="file" id="file" multiple accept="image/png,image/jpeg,image/webp">
+          <button id="capture" type="button">Capture with phone</button>
+          <input type="file" id="camera" accept="image/png,image/jpeg,image/webp" capture="environment" hidden>
+          <details><summary>Photo framing</summary><p>Keep the full page inside the frame. Flatten the sheet, avoid glare and shadows, and include both columns and the total row.</p></details>
+          <label for="rotation">Orientation</label><select id="rotation"><option value="0">As uploaded</option><option value="90">90° left</option><option value="180">180°</option><option value="270">90° right</option></select>
+          <label for="strategy">Recognition method</label><select id="strategy"><option value="cell">Cell-first</option><option value="page">Page-first baseline</option></select>
+          <button type="submit" class="primary" id="process">Extract counts</button>
+          <p id="import-progress" role="status"></p>
         </form>
-        <div><a id="original" target="_blank" rel="noopener">Original scan</a> <a id="download-json">Export JSON</a> <a id="download-csv">Export CSV</a><small id="csv-note">Approve a row to export CSV. JSON includes the sheet status.</small></div>
-      </div>
-      <ul id="scan-warnings" class="quality-notice" aria-label="Scan quality warnings" hidden></ul>
-      <div class="workspace">
-        <section class="panel source" aria-label="Source sheet">
-          <h2>Aligned source</h2>
-          <div id="source-cells" hidden>
-            <h3>Selected source cells</h3><div id="crops" class="crops"></div>
-          </div>
-          <div class="sheet"><img id="sheet" alt="Aligned stocktake sheet"><div id="overlay"></div></div>
-        </section>
-        <section class="panel" aria-label="Review queue">
-          <div class="toolbar"><h2>Review queue</h2><label><input type="checkbox" id="flagged"> Flagged only</label></div>
-          <div id="rows"></div>
-          <form id="review" hidden>
-            <h3 id="selected"></h3>
-            <p id="model-comparison" class="flag"></p>
-            <div class="edits"><label>SKU<input id="sku" inputmode="numeric" maxlength="4" required></label>
-              <label>Quantity<input id="quantity" inputmode="numeric" pattern="[0-9]{1,6}" required></label></div>
-            <div id="suggestions"></div>
-            <div class="toolbar"><button type="submit" class="primary">Approve row</button><button type="button" id="reopen">Reopen row</button></div>
-            <label>Exclusion reason<input id="exclusion-reason" maxlength="240" placeholder="For example, duplicate entry or crossed out"></label>
-            <button type="button" id="exclude">Exclude row</button>
-            <p id="review-status" role="status"></p>
-          </form>
-          <details><summary>Approval history</summary><ol id="history"></ol></details>
-        </section>
+        <details id="perspective" hidden><summary>Correct perspective with four corners</summary>
+          <p>Mark corners clockwise from the top left, or enter pixel coordinates.</p>
+          <img id="input-preview" alt="Source image for selecting page corners">
+          <label for="corners">Corner coordinates</label><textarea id="corners" rows="2" placeholder="[[x1,y1],[x2,y2],[x3,y3],[x4,y4]]"></textarea>
+        </details>
+        <label for="example-condition">Example condition</label><select id="example-condition">
+          <option value="crossed-out">Crossed-out count</option><option value="blur">Blurred photo</option><option value="heavy-blur">Severely blurred photo</option>
+          <option value="faint">Faint handwriting</option><option value="crowded">Crowded digits</option><option value="shadow">Uneven lighting</option><option value="low-resolution">Low resolution</option>
+        </select>
+        <button type="button" id="example">Load labelled example</button>
+      </section>
+      <section class="rail-section"><h2>Catalogue</h2><p id="catalogue">Load a sheet to view its catalogue.</p><ul id="scan-warnings" class="warning" hidden></ul></section>
+    </aside>
+
+    <section id="source-view" class="source" aria-label="Source viewer" tabindex="-1">
+      <header class="section-head"><div><div class="eyebrow">Source viewer</div><h2 id="sheet-heading">Source sheet</h2></div><div class="mono" id="model-provenance"></div></header>
+      <p id="status" role="status" aria-live="polite"></p>
+      <div id="empty" class="empty"><span aria-hidden="true" class="empty-grid"></span><h2>Add a stocktake sheet to begin.</h2><p>Import photos or open a labelled example to inspect the handwriting.</p><button id="empty-import" class="primary" type="button">Choose sheets</button></div>
+      <div id="recovery" class="warning" hidden><strong>Extraction failed</strong><p id="recovery-detail"></p><p>Check the corners, flatten the page or retry with a sharper scan.</p><button id="recover-import" type="button">Return to import</button></div>
+      <div id="source-content" hidden>
+        <div class="viewer-tools">
+          <div class="segments" aria-label="Source version"><button id="aligned" type="button" aria-pressed="true">Aligned</button><button id="original" type="button" aria-pressed="false">Original scan</button></div>
+          <div class="segments" aria-label="Zoom"><button id="fit" type="button">Fit</button><button id="actual" type="button">100%</button><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="zoom-in" type="button" aria-label="Zoom in">+</button></div>
+        </div>
+        <p id="original-note" class="quiet-note" hidden>Cell outlines use the aligned page coordinates.</p>
+        <div id="source-cells" hidden><div class="crop-heading"><span class="eyebrow">Selected source cells</span><button id="crop-help" class="quiet" type="button" aria-expanded="false" aria-controls="crop-tip">Why this crop?</button></div>
+          <p id="crop-tip" hidden>Each crop comes from its detected rectangular cell on the aligned page.</p><div id="crops" class="crops"></div>
+        </div>
+        <div id="pan" class="pan" tabindex="0" aria-label="Scrollable stocktake image">
+          <div class="sheet" id="sheet-frame"><img id="sheet" alt="Aligned stocktake sheet" draggable="false"><svg id="overlay" aria-hidden="true"></svg></div>
+        </div>
       </div>
     </section>
-  </main><footer class="project-credit">Portfolio credit · Khush Bhavin Maru</footer>
+
+    <aside id="review-inspector" class="inspector" aria-label="Review inspector">
+      <header class="section-head"><div><div class="eyebrow">Review queue</div><h2>Exceptions</h2></div><button id="next-flagged" type="button" class="quiet">Next flagged row</button></header>
+      <div id="queue-controls" hidden>
+        <label for="filter">Filter rows</label><select id="filter">
+          <option value="attention">Needs attention</option><option value="all">All rows</option><option value="disagreement">Disagreements</option>
+          <option value="unknown">Unknown SKU</option><option value="duplicates">Duplicates</option><option value="unreadable">Unreadable</option>
+          <option value="approved">Approved</option><option value="excluded">Excluded</option>
+        </select>
+      </div>
+      <p id="queue-empty">Open a sheet to review its rows.</p><div id="rows"></div>
+      <form id="review" hidden>
+        <button type="button" id="close-editor" class="quiet">Return to queue</button>
+        <div id="mobile-crops" class="crops"></div>
+        <h3 id="selected" tabindex="-1"></h3><span id="row-state" class="chip"></span>
+        <p id="model-comparison" class="warning" hidden></p>
+        <div class="edits"><label>SKU<input id="sku" inputmode="numeric" maxlength="4" required></label>
+        <label>Quantity<input id="quantity" inputmode="numeric" pattern="[0-9]{1,6}" placeholder="Unresolved"></label></div>
+        <p id="field-message" class="inline-message"></p><div id="duplicate-actions" hidden>
+          <button type="button" id="inspect-approved">Inspect approved row</button><button type="button" id="combine-help">Reconcile repeated counts</button>
+          <p id="combine-instructions" hidden>Verify both cells. Reopen the approved row and enter the combined count, then exclude the component row with a reason.</p>
+        </div>
+        <div id="suggestions"></div>
+        <div class="actions"><button type="submit" class="primary" id="approve">Approve row</button><button type="button" class="quiet" id="reopen">Reopen row</button></div>
+        <label for="exclusion-type">Exclusion reason</label><select id="exclusion-type"><option value="">Choose a reason</option><option>Blank</option><option>Crossed out</option><option>Duplicate</option><option>Unreadable</option><option>Other</option></select>
+        <label for="exclusion-reason">Review note</label><input id="exclusion-reason" maxlength="210" placeholder="Source evidence or combined count">
+        <button type="button" class="destructive" id="exclude">Exclude row</button>
+      </form>
+      <div class="review-feedback"><p id="review-status" role="status"></p><button id="undo" type="button" class="quiet" hidden>Undo last action</button></div>
+      <details id="history-panel"><summary>Approval history</summary><ol id="history"></ol></details>
+    </aside>
+  </main>
+
+  <footer class="dock" id="dock" aria-label="Reconciliation">
+    <div class="dock-readouts"><span class="eyebrow">Reconciliation</span><div id="stats">No sheet selected</div><p id="session-total"></p></div>
+    <form id="total-form" hidden><label for="total">Printed total</label><div class="total-edit"><input id="total" inputmode="numeric" pattern="[0-9]{1,8}" required><button type="submit">Confirm total</button></div></form>
+    <details id="export-menu"><summary class="primary button">Export options</summary>
+      <div class="export-actions">
+        <button id="review-unresolved" type="button">Review unresolved</button>
+        <a id="download-json" class="button">Export JSON</a><a id="download-csv" class="button">Export CSV</a>
+        <small id="csv-note">Approve a row to export CSV. JSON includes the sheet status.</small>
+        <button id="session-csv" type="button">Export session CSV</button><button id="session-report" type="button">Export session report</button>
+        <button id="print-report" type="button">Print review record</button>
+      </div>
+    </details>
+    <p id="export-status" role="status"></p>
+  </footer>
+
+  <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-copy">
+    <form method="dialog"><h2 id="confirm-title">Confirm export</h2><p id="confirm-copy"></p><label class="check"><input id="confirm-check" type="checkbox"> <span id="confirm-label">I reviewed this warning.</span></label>
+    <div class="actions"><button value="cancel">Cancel</button><button id="confirm-export" class="destructive" value="confirm" disabled>Confirm</button></div></form>
+  </dialog>
+  <dialog id="duplicate-dialog" aria-labelledby="duplicate-title"><form method="dialog">
+    <h2 id="duplicate-title">Repeated SKU across sheets</h2><ul id="duplicate-sources"></ul>
+    <p>Check that the counts represent distinct stock. Confirming retains the source rows and quantities separately.</p>
+    <label class="check"><input type="checkbox" id="distinct-counts"> I verified these are distinct counts.</label>
+    <div class="actions"><button value="cancel">Cancel</button><button id="keep-distinct" class="primary" value="confirm" disabled>Keep counts separate</button></div>
+  </form></dialog>
+  <dialog id="help" aria-labelledby="help-title"><form method="dialog"><button class="quiet" id="close-help">Close</button></form>
+    <h2 id="help-title">Stocktake / Verify</h2><p>Project by Khush Bhavin Maru. The app requires human approval before exporting any record. Natural-photograph accuracy remains unverified.</p>
+    <h3>Keyboard shortcuts</h3><p><kbd>N</kbd> Next flagged row · <kbd>A</kbd> Approve · <kbd>E</kbd> Exclude · <kbd>R</kbd> Reopen · <kbd>O</kbd> Toggle original · <kbd>+</kbd> / <kbd>−</kbd> Zoom · <kbd>Esc</kbd> Return to queue</p>
+    <h3>Evidence</h3><p>On 72 clean composite rows, exact row accuracy was 52.8% for the original recogniser and 86.1% for the optional handwriting model. At the baseline 0.80 threshold, 12 of 72 clean rows passed without an observed error. Two wrong quantities passed under skew.</p>
+    <p><a href="https://github.com/Khushx11/HandwrittenInventoryDigitiser/blob/main/docs/evaluation.md">Evaluation</a> · <a href="https://github.com/Khushx11/HandwrittenInventoryDigitiser/blob/main/docs/data.md">Data provenance</a></p>
+  </dialog>
+  <section id="print-record" hidden></section>
 </body>
 </html>
