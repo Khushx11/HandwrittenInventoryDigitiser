@@ -1,7 +1,9 @@
+import csv
+from io import StringIO
 import unittest
 
 from inventory.export import as_csv, records
-from inventory.review import approve, prepare, reconcile
+from inventory.review import approve, confirm_total, exclude, prepare, reconcile
 
 
 def field(value, state="recognised", confidence=1.0):
@@ -38,6 +40,32 @@ class ReviewTests(unittest.TestCase):
         self.assertIsNone(reconcile(data)["difference"])
         approve(data, second, "0017", "4")
         self.assertEqual(reconcile(data)["difference"], 4)
+
+    def test_reconciled_csv_requires_human_confirmed_total(self):
+        data = report()
+        first, second = data["rows"]
+        approve(data, first, "0012", "0")
+        exclude(second, "Blank count")
+        row = next(csv.DictReader(StringIO(as_csv(data))))
+        self.assertEqual(row["export_status"], "ocr-match")
+        self.assertEqual(row["total_source"], "ocr")
+        self.assertEqual(row["stated_total"], "0")
+        confirm_total(data, "0")
+        row = next(csv.DictReader(StringIO(as_csv(data))))
+        self.assertEqual(row["export_status"], "reconciled")
+        self.assertEqual(row["total_source"], "reviewed")
+
+    def test_empty_csv_is_blocked_and_json_preserves_sheet_status(self):
+        data = report()
+        self.assertEqual(records(data)["export_status"], "partial")
+        self.assertEqual(records(data)["unresolved_rows"], [1, 2])
+        with self.assertRaisesRegex(ValueError, "Approve at least one row"):
+            as_csv(data)
+        for row in data["rows"]:
+            exclude(row, "Blank example")
+        self.assertEqual(len(records(data)["excluded_rows"]), 2)
+        with self.assertRaisesRegex(ValueError, "Approve at least one row"):
+            as_csv(data)
 
     def test_scan_warning_routes_even_high_confidence_rows_to_review(self):
         data = report()

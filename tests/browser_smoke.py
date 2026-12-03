@@ -25,6 +25,50 @@ def caption(page, text, seconds, record):
     sleep(seconds)
 
 
+def check_sheet_switch(page, url):
+    previous = page.locator("#download-json").get_attribute("href")
+    page.get_by_label("Example condition").select_option("crossed-out")
+    page.get_by_role("button", name="Load labelled example").click()
+    expect(page.locator("#download-json")).not_to_have_attribute("href", previous)
+    target = page.get_by_role("button", name=re.compile(r"Row 4 .*unreadable"))
+    expect(target).to_be_visible()
+    expect(page.locator("#download-csv")).to_have_attribute("aria-disabled", "true")
+    old_json = page.locator("#download-json").get_attribute("href")
+    assert old_json
+    assert page.request.get(url.rstrip("/") + old_json.replace("/json", "/csv")).status == 409
+    assert page.request.get(url.rstrip("/") + old_json).json()["unresolved_rows"]
+    page.evaluate("""() => {
+      const fetchOriginal = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await fetchOriginal(...args);
+        if (args[0].endsWith('/review')) {
+          await new Promise(resolve => {
+            window.releaseReview = resolve;
+            document.body.dataset.reviewHeld = 'true';
+          });
+          window.fetch = fetchOriginal;
+        }
+        return response;
+      };
+    }""")
+    target.click()
+    page.get_by_label("Quantity", exact=True).fill("13")
+    page.get_by_role("button", name="Approve row").click()
+    expect(page.locator("body")).to_have_attribute("data-review-held", "true")
+    page.get_by_label("Example condition").select_option("blur")
+    page.get_by_role("button", name="Load labelled example").click()
+    expect(page.locator("#download-json")).not_to_have_attribute("href", old_json)
+    new_json = page.locator("#download-json").get_attribute("href")
+    page.evaluate("""async () => {
+      window.releaseReview();
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }""")
+    expect(page.locator("#download-json")).to_have_attribute("href", new_json)
+    expect(page.locator("#download-csv")).to_have_attribute("aria-disabled", "true")
+    assert page.request.get(url.rstrip("/") + old_json).json()["approved"][0]["sku"] == "0642"
+    assert not page.request.get(url.rstrip("/") + new_json).json()["approved"]
+
+
 def run(url, record, check_touching=False):
     root = Path(__file__).resolve().parents[1]
     with sync_playwright() as runner:
@@ -49,6 +93,8 @@ def run(url, record, check_touching=False):
         target.focus()
         target.press("Enter")
         expect(page.get_by_role("img", name="Quantity source crop")).to_be_visible()
+        if record:
+            page.locator("#source-cells").scroll_into_view_if_needed()
         if record:
             page.locator("#review").scroll_into_view_if_needed()
         caption(page, "The crossed-out quantity is unreadable. Select the flagged row to inspect both source crops.", 14, record)
@@ -98,6 +144,8 @@ def run(url, record, check_touching=False):
             page.get_by_label("Example condition").select_option("heavy-blur")
             page.get_by_role("button", name="Load labelled example").click()
             expect(page.get_by_text("Soft edges detected.", exact=False)).to_be_visible(timeout=20_000)
+        if not record and not check_touching:
+            check_sheet_switch(page, url)
         if check_touching:
             page.get_by_label("Example condition").select_option("crowded")
             page.get_by_role("button", name="Load labelled example").click()

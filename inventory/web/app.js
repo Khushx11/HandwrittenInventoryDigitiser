@@ -1,6 +1,8 @@
 const $ = id => document.getElementById(id);
 const node = (tag, text = '') => Object.assign(document.createElement(tag), {textContent: text});
 let encoded, previewUrl, current, selected, points = [];
+let extraction = 0;
+const pendingReviews = new Set();
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -71,21 +73,24 @@ async function processImage() {
     $('status').textContent = 'Choose an image or load the labelled example.';
     return;
   }
+  const attempt = ++extraction;
   $('process').disabled = true;
   $('status').textContent = 'Reading the sheet…';
   try {
     const corners = $('corners').value ? JSON.parse($('corners').value) : null;
-    current = await post('/api/sheets', {
+    const result = await post('/api/sheets', {
       image: encoded, rotation: Number($('rotation').value), strategy: $('strategy').value, corners,
     });
+    if (attempt !== extraction) return;
+    current = result;
     selected = null;
     localStorage.setItem('stocktake-sheet', current.sheet);
     display();
     $('status').textContent = 'Extraction complete. Select a row to inspect its source.';
   } catch (error) {
-    $('status').textContent = error.message;
+    if (attempt === extraction) $('status').textContent = error.message;
   } finally {
-    $('process').disabled = false;
+    if (attempt === extraction) $('process').disabled = false;
   }
 }
 
@@ -104,7 +109,11 @@ function display() {
   if ($('sheet').getAttribute('src') !== source) $('sheet').src = source;
   $('original').href = base() + '/original';
   $('download-json').href = base() + '/json';
-  $('download-csv').href = base() + '/csv';
+  const csv = $('download-csv');
+  if (current.csv_available) csv.href = base() + '/csv';
+  else csv.removeAttribute('href');
+  csv.setAttribute('aria-disabled', String(!current.csv_available));
+  $('csv-note').hidden = current.csv_available;
   const {unresolved, approved_sum, stated_total, difference, excluded} = reconciliation;
   const sum = stated_total === null ? 'Printed total unconfirmed' : `${reconciliation.total_source === 'reviewed' ? 'Confirmed' : 'OCR'} total ${stated_total}`;
   $('total').value = report.verified_total ?? report.total.raw;
@@ -119,12 +128,14 @@ function display() {
   }));
   renderRows();
   inspect();
+  syncReviewControls();
 }
 function renderRows() {
   const rows = current.report.rows.filter(row => !$('flagged').checked || (row.flags.length && !row.verified && !row.exclusion_reason));
   $('rows').replaceChildren(...rows.map(row => {
     const button = node('button');
     button.className = 'row-button';
+    button.disabled = pendingReviews.has(current.sheet);
     button.setAttribute('aria-pressed', row.id === selected);
     const value = row.verified || {sku: row.sku.raw || '—', quantity: row.count.raw || row.count.state};
     button.append(node('strong', `Row ${row.id} · ${value.sku}`));
@@ -201,24 +212,43 @@ function inspect() {
 }
 $('flagged').addEventListener('change', renderRows);
 
-async function change(action) {
-  const form = $('review');
-  const buttons = [...form.querySelectorAll('button')];
-  buttons.forEach(button => { button.disabled = true; });
+function syncReviewControls() {
+  const pending = pendingReviews.has(current.sheet);
+  document.querySelectorAll('#review button, #review input, #total-form button, #total-form input, .row-button')
+    .forEach(control => { control.disabled = pending; });
+  const row = activeRow();
+  $('reopen').disabled = pending || !(row?.verified || row?.exclusion_reason);
+}
+
+async function updateReview(fields, statusId, message) {
+  const sheet = current.sheet;
+  if (pendingReviews.has(sheet)) return;
+  pendingReviews.add(sheet);
+  syncReviewControls();
   try {
-    current = await post(base() + '/review', {
-      row: selected, revision: current.report.revision ?? 0,
-      sku: $('sku').value.trim(), quantity: $('quantity').value.trim(),
-      reason: $('exclusion-reason').value.trim(), action,
+    const result = await post(`/api/sheets/${sheet}/review`, {
+      ...fields, revision: current.report.revision ?? 0,
     });
+    if (current.sheet !== sheet) return;
+    current = result;
     display();
-    $('review-status').textContent = {approve: 'Row approved.', reopen: 'Row reopened.', exclude: 'Row excluded.'}[action];
+    $(statusId).textContent = message;
   } catch (error) {
-    $('review-status').textContent = error.message;
+    if (current.sheet === sheet) $(statusId).textContent = error.message;
   } finally {
-    buttons.forEach(button => { button.disabled = false; });
-    $('reopen').disabled = !activeRow()?.verified && !activeRow()?.exclusion_reason;
+    pendingReviews.delete(sheet);
+    if (current.sheet === sheet) syncReviewControls();
   }
+}
+
+function change(action) {
+  return updateReview({
+    row: selected,
+    sku: $('sku').value.trim(),
+    quantity: $('quantity').value.trim(),
+    reason: $('exclusion-reason').value.trim(),
+    action,
+  }, 'review-status', {approve: 'Row approved.', reopen: 'Row reopened.', exclude: 'Row excluded.'}[action]);
 }
 $('review').addEventListener('submit', event => {
   event.preventDefault();
@@ -226,6 +256,10 @@ $('review').addEventListener('submit', event => {
 });
 for (const format of ['json', 'csv']) {
   $('download-' + format).addEventListener('click', event => {
+    if (format === 'csv' && !current.csv_available) {
+      event.preventDefault();
+      return;
+    }
     if (current.export_status !== 'mismatch') return;
     event.preventDefault();
     if (window.confirm(`The approved sum differs from the stated total by ${current.reconciliation.difference}. Export this mismatched revision?`)) {
@@ -237,22 +271,13 @@ for (const format of ['json', 'csv']) {
 }
 $('exclude').addEventListener('click', () => change('exclude'));
 $('reopen').addEventListener('click', () => change('reopen'));
-$('total-form').addEventListener('submit', async event => {
+$('total-form').addEventListener('submit', event => {
   event.preventDefault();
-  const button = event.submitter;
-  button.disabled = true;
-  try {
-    current = await post(base() + '/review', {
-      row: null, revision: current.report.revision ?? 0,
-      quantity: $('total').value.trim(), action: 'confirm-total',
-    });
-    display();
-    $('status').textContent = 'Printed total confirmed.';
-  } catch (error) {
-    $('status').textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
+  updateReview({
+    row: null,
+    quantity: $('total').value.trim(),
+    action: 'confirm-total',
+  }, 'status', 'Printed total confirmed.');
 });
 const recent = localStorage.getItem('stocktake-sheet');
 if (recent && /^[a-f0-9]{32}$/.test(recent)) {

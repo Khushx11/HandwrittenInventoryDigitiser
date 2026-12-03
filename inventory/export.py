@@ -9,7 +9,9 @@ def status(reconciliation):
         return "partial"
     if reconciliation["difference"] is None:
         return "unreconciled"
-    return "mismatch" if reconciliation["difference"] else "reconciled"
+    if reconciliation["difference"]:
+        return "mismatch"
+    return "reconciled" if reconciliation["total_source"] == "reviewed" else "ocr-match"
 
 
 def records(report):
@@ -31,12 +33,17 @@ def as_csv(report):
     payload = records(report)
     reconciliation = payload["reconciliation"]
     stream = StringIO(newline="")
-    columns = ["row", "sku", "quantity", "export_status", "unresolved_rows", "excluded_rows", "total_difference"]
+    if not payload["approved"]:
+        raise ValueError("Approve at least one row before exporting CSV. Use JSON for the sheet status.")
+    columns = ["row", "sku", "quantity", "export_status", "unresolved_rows", "excluded_rows",
+               "total_difference", "stated_total", "total_source"]
     writer = csv.DictWriter(stream, fieldnames=columns)
     writer.writeheader()
     for row in payload["approved"]:
         writer.writerow({**row, "export_status": payload["export_status"],
                          "unresolved_rows": reconciliation["unresolved"],
                          "excluded_rows": reconciliation["excluded"],
-                         "total_difference": reconciliation["difference"]})
+                         "total_difference": reconciliation["difference"],
+                         "stated_total": reconciliation["stated_total"],
+                         "total_source": reconciliation["total_source"]})
     return stream.getvalue()

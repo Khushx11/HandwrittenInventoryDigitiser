@@ -38,3 +38,6 @@ header .brand {font-family:ui-monospace,monospace;text-transform:uppercase;lette
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 
 .project-credit { max-width: 80rem; margin: 1.5rem auto 0; padding: .85rem 1rem 1.25rem; text-align: center; font-size: .83rem; }
+
+#csv-note {display:block;color:#435b58}
+#download-csv[aria-disabled="true"] {color:#52645a;text-decoration:none;cursor:default}

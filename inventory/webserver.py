@@ -67,7 +67,8 @@ def handler_for(store, classifier=None):
         def report(self, sheet_id, report):
             reconciliation = reconcile(report)
             return {"sheet": sheet_id, "report": report, "reconciliation": reconciliation,
-                    "export_status": status(reconciliation)}
+                    "export_status": status(reconciliation),
+                    "csv_available": any(row.get("verified") is not None for row in report["rows"])}
 
         def do_GET(self):
             request = urlsplit(self.path)
@@ -91,6 +92,10 @@ def handler_for(store, classifier=None):
                     elif action in {"json", "csv"}:
                         payload = records(report)
                         state = payload["export_status"]
+                        if action == "csv" and not payload["approved"]:
+                            self.json({"error": "Approve at least one row before exporting CSV. Use JSON for the sheet status."},
+                                      HTTPStatus.CONFLICT)
+                            return
                         revision = str(report.get("revision", 0))
                         if state == "mismatch" and parse_qs(request.query).get("confirm_revision") != [revision]:
                             self.json({"error": "Totals do not match. Confirm the current revision before exporting."},
