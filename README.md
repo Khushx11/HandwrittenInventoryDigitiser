@@ -2,22 +2,30 @@
 
 Portfolio by [Khush Bhavin Maru](https://github.com/Khushx11) · Adelaide University (Australia) MAAIM.
 
-Turn ruled stocktake sheets into source-linked inventory records. Upload a photo, inspect each recognised SKU and count beside its source crop, then correct and approve the rows you want to export.
+Turn a stack of ruled stocktake sheets into source-linked inventory records. Work through exceptions, check each SKU and count against its crop, reconcile the sheets and export the reviewed session.
 
 
-## Review a row against its source
+## Stocktake session verification desk
 
-Load a labelled stocktake sheet, inspect a source crop, and review the row before export.
+Load one sheet or a batch of photos in the session rail. The source viewer shows the aligned page, both cell crops and the original scan. The review inspector starts with flagged rows, and the reconciliation dock reports sheet and session states separately. On a small screen use **Session**, **Inspect**, **Review** and **Export**. The mobile editor keeps both crops at the top while you enter the reviewed values.
 
-[Watch the 74-second captioned walkthrough from upload to export](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
+[Watch the 66-second captioned walkthrough from upload to export](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
 
-[![Handwritten Inventory Sheet Digitiser displaying a selected row and its source crops](docs/demo/preview.png)](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
+[![Handwritten Inventory Sheet Digitiser showing the sheet queue, paired source crops, review inspector and reconciliation dock](docs/demo/preview.png)](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
 
 | What the reviewer sees | What to check before export |
 | --- | --- |
 | Recognised SKU and count | Compare both values with the linked source crop. |
 | Unreadable or incorrect count | Correct the row from the source when the value is legible. |
 | Approved rows | Export the reviewed records as CSV or JSON. |
+
+### Session rules
+
+- The browser stores session names, uploaded filenames and sheet IDs locally so you can reopen a session after a reload. The server keeps the images, review history and approved counts in the local workspace.
+- Identical uploaded files are detected by their SHA-256 digest. A different photograph of the same page can have a different digest. Repeated catalogue SKUs are also flagged across sheets. If the counts represent distinct stock, confirm the listed approved counts to retain them separately.
+- Session CSV keeps one row per approved record and includes sheet IDs, filenames, revision, export states, model identifiers and a timestamp. Incomplete sessions require acknowledgement. Download the separate printable record to review unresolved rows and exclusions, including sheets with no approved records.
+- A session is ready when every sheet is reconciled against a reviewer-confirmed total and repeated counts have been reviewed. CSV still requires at least one approved record.
+- The scanner reports progress by sheet. The recognition endpoint returns results after each extraction completes.
 
 ## Run locally
 
