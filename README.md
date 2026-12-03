@@ -1,91 +1,232 @@
-# Handwritten Inventory Sheet Digitiser
+# SheetProof
 
-Portfolio by [Khush Bhavin Maru](https://github.com/Khushx11) · Adelaide University (Australia) MAAIM.
+**Source-linked review for handwritten stocktakes.**
 
-Turn a stack of ruled stocktake sheets into source-linked inventory records. Work through exceptions, check each SKU and count against its crop, reconcile the sheets and export the reviewed session.
+Turn a stack of photographed stocktake sheets into reviewed inventory records. Check each SKU and count against its source crop, resolve repeated counts, reconcile printed totals and export only approved records.
 
+Project by Khush Bhavin Maru · Adelaide University (Australia) MAAIM.
 
-## Stocktake session verification desk
+Formerly Handwritten Inventory Sheet Digitiser.
 
-Load one sheet or a batch of photos in the session rail. The source viewer shows the aligned page, both cell crops and the original scan. The review inspector starts with flagged rows, and the reconciliation dock reports sheet and session states separately. On a small screen use **Session**, **Inspect**, **Review** and **Export**. The mobile editor keeps both crops at the top while you enter the reviewed values.
+![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11%E2%80%933.13-4F5B3A) ![Local first](https://img.shields.io/badge/storage-local--first-66705C) ![Multi-sheet sessions](https://img.shields.io/badge/sessions-multi--sheet-4F5B3A) ![Human approval required](https://img.shields.io/badge/export-human%20approval%20required-9A4A3A)
 
-[Watch the 66-second captioned walkthrough from upload to export](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
+[Open the desk](http://127.0.0.1:8013) · [66-second walkthrough](#demo) · [Evaluation](#evaluation) · [Run locally](#run-locally)
 
-[![Handwritten Inventory Sheet Digitiser showing the sheet queue, paired source crops, review inspector and reconciliation dock](docs/demo/preview.png)](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
+**86.1% exact row accuracy** with the optional handwriting model on **72 clean writer-held-out composite rows**. Accuracy on naturally photographed stocktake sheets remains unverified. Run `inventory-digitiser-setup` after [installation](#run-locally).
 
-| What the reviewer sees | What to check before export |
+<img src="docs/demo/preview.png" width="920" alt="SheetProof stocktake session verification desk showing a source sheet, paired SKU and quantity crops, exception queue and row editor.">
+
+*Every recognised value stays linked to the cell it came from.*
+
+## At a glance
+
+| Item | Detail |
 | --- | --- |
-| Recognised SKU and count | Compare both values with the linked source crop. |
-| Unreadable or incorrect count | Correct the row from the source when the value is legible. |
-| Approved rows | Export the reviewed records as CSV or JSON. |
+| Workspace | Local stocktake session verification desk |
+| Input | PNG, JPEG or WebP up to 10 MB per image |
+| Sheet format | Two ruled columns, a header and a final total row. The total may be blank. |
+| Session support | Multiple sheets with recovery after reload in the same browser |
+| Review | Exception-first. Every exported count requires explicit human approval. |
+| Output | Sheet CSV or JSON, session CSV and a printable review record |
+| Storage | SQLite review history and local scan files. Session register stored in the browser. |
+| Server | Loopback only. Conservative desk on port 8013 and offline baseline on port 8010. |
+| Verification | 20 Python tests and a Chromium workflow |
 
-### Session rules
+## What the desk does
 
-- The browser stores session names, uploaded filenames and sheet IDs locally so you can reopen a session after a reload. The server keeps the images, review history and approved counts in the local workspace.
-- Identical uploaded files are detected by their SHA-256 digest. A different photograph of the same page can have a different digest. Repeated catalogue SKUs are also flagged across sheets. If the counts represent distinct stock, confirm the listed approved counts to retain them separately.
-- Session CSV keeps one row per approved record and includes sheet IDs, filenames, revision, export states, model identifiers and a timestamp. Incomplete sessions require acknowledgement. Download the separate printable record to review unresolved rows and exclusions, including sheets with no approved records.
-- A session is ready when every sheet is reconciled against a reviewer-confirmed total and repeated counts have been reviewed. CSV still requires at least one approved record.
-- The scanner reports progress by sheet. The recognition endpoint returns results after each extraction completes.
+| Capability | What the reviewer sees | What it protects |
+| --- | --- | --- |
+| Session register | Multiple sheets, status and exception counts | Keeps the batch and progress visible after a reload |
+| Source-linked review | Aligned page, selected row and paired SKU and quantity crops | Gives the reviewer the handwriting behind each proposed count |
+| Exception queue | Flagged, disputed, unknown, repeated or unreadable entries | Brings rows that need attention to the front |
+| Row verification | Original OCR, approved value and approval history | Preserves the original reading and the reviewer’s decision |
+| Reconciliation | Sheet totals and a separate session summary | Surfaces mismatches and unresolved sheets before export |
+| Printable review record | Unresolved rows, exclusions, totals and model identifiers | Documents what was reviewed and what remains open |
+
+A blank cell, a zero count and an unreadable mark remain separate states.
+
+## Demo
+
+[Watch the 66-second captioned walkthrough](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4). Load two sheets, inspect a flagged row, correct a count, confirm a repeated SKU represents distinct stock and export the approved session records.
+
+<table>
+<tr>
+<td><img src="docs/demo/session-rail.png" width="260" alt="Session rail listing two imported sheets with flagged row counts and review status."></td>
+<td><img src="docs/demo/review-crops.png" width="580" alt="Paired source crops showing handwritten SKU 0642 and its crossed-out quantity."></td>
+</tr>
+<tr><td><em>Two sheets in one stocktake session.</em></td><td><em>Paired cells from the selected row.</em></td></tr>
+</table>
+
+<img src="docs/demo/reconciliation.png" width="900" alt="Reconciliation dock showing the approved sum, confirmed printed total, unresolved rows and incomplete session state.">
+
+*Sheet reconciliation and session readiness are shown separately.*
+
+- Selecting a row outlines the two cells on the aligned page and places both crops above it.
+- When the models disagree, the editor displays both readings and leaves the disputed field empty.
+- The mobile editor keeps the crops above the fields. Export filenames carry the sheet or session state.
 
 ## Run locally
 
 Use Python 3.11–3.13.
 
-```sh
+```bash
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install .
 inventory-digitiser-setup
 ```
 
-Open <http://127.0.0.1:8013>. The first setup downloads checksum-verified MNIST and PenDigits archives and trains both checkpoints locally. Later launches reuse verified weights and start the same conservative review mode. Use `inventory-digitiser` for an immediate offline preview with the bundled baseline on port 8010.
+Open <http://127.0.0.1:8013>. The first setup downloads checksum-verified MNIST and PenDigits archives and trains both checkpoints locally. Subsequent launches reuse verified weights. The degradation-trained model supplies the primary reading and the standard MLP provides the second reading.
 
-### Review a sheet
+| Command | Purpose | Port |
+| --- | --- | --- |
+| `inventory-digitiser-setup` | Train or verify both checkpoints and open the conservative review desk | 8013 |
+| `inventory-digitiser` | Open the offline preview with the bundled baseline | 8010 |
 
-1. Choose **Load labelled example** or upload a PNG, JPEG or WebP up to 10 MB. Sheets need two ruled columns, a header and a final total row. The total cell may be blank. Correct orientation or perspective before extraction.
-2. Select a row to inspect its aligned cell crops. The original scan remains available alongside the corrected view. If the models disagree, the UI shows both readings and leaves the disputed field empty. Each new sheet records the model identifiers used.
-3. Correct and approve each count, or exclude a blank, crossed-out or duplicate row with a reason. Any exclusion can be reopened. The app allows one approved row per SKU per sheet. If repeated counts represent distinct stock, reconcile them against the source and record the decision before approving one combined count and excluding the component rows.
-4. Confirm the printed total where available, then export. **Reconciled** means the approved counts match a reviewer-confirmed total. **OCR-match** means they match the recognised total and still need a human total check. **Partial** means rows remain unresolved. **Unreconciled** means all rows are resolved and the comparison total is unavailable. **Mismatch** means the totals differ and requires confirmation for that sheet revision.
-5. CSV requires at least one approved count. Its rows include the export status, stated total and total source. JSON is available for a sheet with zero approvals and includes the unresolved and excluded row IDs, exclusion reasons and model identifiers.
+## How a sheet becomes a reviewed record
 
-All scans and review history stay in the local workspace under `runtime/` by default. CSV preserves SKU strings on disk. When importing into a spreadsheet, select text for SKU so that leading zeros survive.
+```mermaid
+flowchart TD
+  A["Sheet upload"] --> B["Format and size check"]
+  B --> C["Orientation and four-corner perspective correction"]
+  C --> D["Deskew and detect the ruled grid"]
+  D --> E["Extract rows and cells"]
+  E --> F["Recognise digits locally"]
+  F --> G["Validate against the catalogue"]
+  G --> H["Review exceptions and approve counts"]
+  H --> I["Reconcile the sheet"]
+  I --> J["Reconcile the session"]
+  J --> K["Export records or print the review report"]
+```
 
-## What the benchmark found
+The reviewer can trace each reading through **the original scan, the aligned page, the row location and the individual SKU and quantity crops**. Bounded decoding and grid detection establish the reading area. Catalogue matching suggests candidates within one edit. The optional second model surfaces disagreements, and edits preserve the original OCR. [Extraction pipeline](inventory/pipeline.py) · [Difficult-scan handling](docs/difficult-scans.md)
 
-- **52.8% exact row accuracy** on 72 clean rows rendered from six held-out UCI writers across two layouts excluded from development. Cell-first and page-first tied on accuracy.
-- **12 of 72 clean rows** passed the simulated review threshold at 0.80, with no errors among those 12. On skewed sheets, two incorrect quantities passed at that same threshold.
-- Synthetic sheets composed entirely of procedural ink are measured separately. The app requires human approval before exporting any record.
+## Multi-sheet and duplicate handling
 
-The evaluator matches detections by source geometry. Missing reference rows and extra detections both count against accuracy. See the [evaluation protocol and measured results](docs/evaluation.md) and [data provenance and attribution](docs/data.md).
+| Situation | Desk behaviour |
+| --- | --- |
+| Identical file uploaded twice | Detects the matching file digest and keeps one sheet in the session |
+| A new photo shows the same page | The digest may differ. The reviewer checks matching counts and sources. |
+| A SKU repeats on one sheet | Flags the candidate and enforces one approved row per SKU |
+| A SKU appears across sheets | Shows both sources and flags the repeated SKU at session level |
+| Repeated counts represent distinct stock | Records the reviewer’s confirmation and exports the source records separately |
 
-```sh
-python -m inventory.evaluate --output docs/metrics.json
+## Evaluation
+
+### Exact row accuracy on clean composites
+
+<img src="docs/figures/row-accuracy.png" width="850" alt="Bar chart comparing exact row accuracy for the original recogniser and the optional handwriting model.">
+
+*Exact row accuracy on the same 72 clean composites, made from held-out writers and layouts. A row matches when both the SKU and quantity match.* [Baseline measurements](docs/writer-metrics.json) · [Optional model measurements](docs/additional-model-writer-metrics.json)
+
+### Official digit tests
+
+<img src="docs/figures/digit-accuracy.png" width="850" alt="Grouped bar chart comparing MNIST and PenDigits accuracy for the standard and degradation-trained MLPs.">
+
+*Accuracy on 10,000 official MNIST test digits and 3,498 official PenDigits test digits. These splits measure isolated digit recognition.* [Standard model](docs/additional-handwriting-metrics.json) · [Degradation-trained model](docs/robust-digit-metrics.json)
+
+### Blur and severe blur
+
+<img src="docs/figures/blur-results.png" width="850" alt="Paired bar chart showing exact row accuracy under blur and severe blur for the standard and degradation-trained models.">
+
+*Exact row accuracy under paired blur tests, with the same 72 composite rows per condition.* [Standard model stress results](docs/stress-standard-model.json) · [Degradation-trained stress results](docs/stress-augmented-model.json)
+
+### Review workload and residual errors
+
+<img src="docs/figures/review-threshold.png" width="920" alt="Chart showing rows sent for review and rows left unflagged for clean, skewed and two-model stress conditions, with wrong quantities among the unflagged rows.">
+
+*Simulated screening. At 0.80, 12 of 72 clean rows were unflagged and all 12 were correct. Two wrong quantities passed under skew. At 0.99, the stricter two-model policy flagged 630 of 648 stress observations and left 18 unflagged, with no observed wrong quantities among those 18.* [Baseline protocol](docs/evaluation.md) · [Two-model screening](docs/difficult-scans.md#conservative-review-mode)
+
+Higher review rates can reduce residual error at the cost of more manual work. The screening scores are uncalibrated, and every exported count still requires explicit approval.
+
+### Benchmark summary
+
+| Measurement and test condition | Result |
+| --- | ---: |
+| Original recogniser, exact rows on 72 clean composites | 52.8% |
+| Optional handwriting model, exact rows on the same clean composites | 86.1% |
+| Original recogniser, exact quantities on the same clean composites | 83.3% |
+| Optional handwriting model, exact quantities on the same clean composites | 94.4% |
+| Standard MLP, official MNIST digit test | 97.46% |
+| Standard MLP, official PenDigits digit test | 93.40% |
+| Degradation-trained MLP, official MNIST digit test | 97.51% |
+| Degradation-trained MLP, official PenDigits digit test | 94.63% |
+| Correct touching-SKU proposals on crowded composites | 38 of 42 |
+| Original recogniser, rows unflagged at 0.80 on clean composites | 12 of 72 |
+| Errors among those 12 clean rows | 0 |
+
+| Condition · 72 held-out composite rows each | Standard MLP | Degradation-trained MLP |
+| --- | ---: | ---: |
+| Clean | 86.1% | 88.9% |
+| Blur | 75.0% | 86.1% |
+| Severe blur | 47.2% | 55.6% |
+| Crowded digits before suggestions | 25.0% | 25.0% |
+
+The stress table compares **two MLPs**. The 52.8% result in the summary comes from the original recogniser. The touching-digit count measures review suggestions, with four incorrect proposals among the 42. [Stress protocol](docs/difficult-scans.md) · [Touching digits](docs/touching-digits-and-real-photos.md) · [Separate procedural-ink evaluation](docs/evaluation.md)
+
+## Verified and open
+
+| Verified | Still open |
+| --- | --- |
+| Batch import, session recovery and identical-file detection | Physical phone capture |
+| Repeated SKU review and explicit confirmation of distinct counts | Long sessions and operational use across devices |
+| Sheet and session reconciliation, CSV export and print | Natural stocktake photographs across lighting and paper types |
+| Writer-held-out composites and official isolated-digit tests | False-accept rate on a large labelled set of full stocktake photos |
+| 20 Python tests, Chromium workflow and six viewport-width checks | Broader stocktake layouts and field conditions |
+
+The sheet benchmark composites stylus strokes onto generated tables. The measurements inform review design. Accuracy on naturally photographed stocktake sheets remains unverified.
+
+## Reconciliation and export
+
+| Sheet state | Meaning | Filename example |
+| --- | --- | --- |
+| Partial | Some rows are unresolved | `stocktake-partial.csv` |
+| Unreconciled | All rows are resolved and the comparison total is unavailable | `stocktake-unreconciled.csv` |
+| OCR match | Approved sum agrees with the OCR total, which still needs a human check | `stocktake-ocr-match.csv` |
+| Mismatch | Approved sum differs from the stated total | `stocktake-mismatch.csv` |
+| Reconciled | Approved sum matches the reviewer-confirmed total | `stocktake-reconciled.csv` |
+
+| Session state | Meaning | Filename example |
+| --- | --- | --- |
+| Incomplete | At least one sheet is unreconciled, unavailable or unresolved, or repeated counts still need review | `stocktake-session-incomplete.csv` |
+| Ready to export | Every sheet matches a reviewer-confirmed total and repeated counts are resolved | `stocktake-session-reconciled.csv` |
+| Exported | Download confirmation for the file just produced. The file keeps its reconciliation state. | State remains in the filename |
+
+A sheet mismatch requires explicit confirmation for the current revision. An incomplete session CSV requires acknowledgement and contains approved records only. CSV becomes available after the first approval. Use JSON for a sheet with no approved rows. SKU values retain leading zeros on disk. Select **text** for the SKU column when importing into a spreadsheet. The printed total never fills a missing quantity.
+
+<img src="docs/demo/print-record.png" width="820" alt="Printable verification record showing sheet totals, approved rows, model identifiers and unresolved row IDs for a multi-sheet session.">
+
+*The printable record retains exceptions and evidence even for sheets without approved counts.*
+
+## Repository map
+
+| Path | Contents |
+| --- | --- |
+| [`inventory/`](inventory/) | Geometry, grid detection, digit recognition, review and export |
+| [`inventory/web/`](inventory/web/) | Local browser interface and offline fonts |
+| [`docs/`](docs/) | Evaluation, data provenance and demo assets |
+| [`tests/`](tests/) | Python and Chromium checks |
+| `runtime/` | Default location for local scan files and review history |
+
+## Reproduce the evaluation
+
+Run from the repository root after installing the package.
+
+```bash
+python -m inventory.evaluate --output /tmp/sheetproof-procedural.json
+
 curl --fail --location 'https://archive.ics.uci.edu/static/public/160/uji+pen+characters.zip' -o /tmp/uji-pen.zip
-python -m inventory.writer_benchmark /tmp/uji-pen.zip --output docs/writer-metrics.json
+python -m inventory.writer_benchmark /tmp/uji-pen.zip --output /tmp/sheetproof-writer-metrics.json
+
 python -m unittest discover -s tests -v
 ```
 
-## Additional handwriting model
+The Python suite and [Chromium workflow](tests/browser_smoke.py) cover batch import, reload, duplicate resolution, unreadable and disputed fields, mismatch confirmation, leading-zero CSV exports and the print record. See [evaluation details](docs/evaluation.md) and [additional model reproduction](docs/additional-handwriting.md).
 
-The optional MNIST and PenDigits model scored **97.46%** and **93.40%** on their respective official test partitions. It reached **86.1% exact row accuracy** on the same clean writer-held-out stocktake composites. The benchmark still found wrong quantities above the simulated acceptance threshold. [Results and training instructions](docs/additional-handwriting.md)
+## Credits
 
-![Horizontal bar chart showing exact row accuracy of 52.8% for the original recogniser and 86.1% for the optional model on the same 72 clean composite rows.](docs/writer-benchmark.png)
+Project by **Khush Bhavin Maru · Adelaide University (Australia) MAAIM**.
 
-The chart uses the clean writer-held-out composite results. Accuracy on natural stocktake photographs remains unverified.
+Handwriting data comes from **MNIST** by Yann LeCun, Corinna Cortes and collaborators, **PenDigits** by Fevzi Alimoglu and Ethem Alpaydin, and **UJI Pen Characters** by D. Llorens, F. Prat, A. Marzal and J. M. Vilar. [Dataset provenance and licences](docs/data.md)
 
-## Difficult scans
-
-Try **Blurred photo**, **Faint handwriting** or **Crowded digits** from the example selector. The app shows scan-quality warnings and flags faint recovered readings for review. An optional degradation-trained model improved exact rows in the paired blur tests. For difficult scans, enable the second-model check and conservative review policy. [Stress results and reproduction](docs/difficult-scans.md)
-
-## Touching digits and real photographs
-
-Conservative mode can propose a catalogue SKU when handwriting components touch. Reviewers still enter the verified SKU from the crop. The crowded benchmark produced **38 correct proposals out of 42**. A new sheet-adapted model performed worse on severe blur, so the existing augmented model remains in service. [Crowded and blurred results, external dataset and private photo benchmark](docs/touching-digits-and-real-photos.md)
-
-## Design
-
-- **Alignment and extraction** use bounded image decoding, manual corner correction, deskew, ruled-grid detection and offline digit classification.
-- **Review** flags uncertain reads, unknown SKUs, blanks, unreadable marks and duplicate candidates. Suggestions never replace the raw OCR. Explicit edits and reopening events are recorded with their previous values.
-- **Reconciliation** compares an OCR-read printed total with the sum of approved quantities once all rows are resolved. Reviewers can confirm a printed total separately and preserve the original OCR reading. An uncertain or missing total stays unknown until confirmed. The total never fills a missing quantity.
-- **Storage** uses SQLite for approval history and the local filesystem for scans. The HTTP server binds to loopback. Use the demo locally with non-sensitive images.
-
-The current model supports digits and a documented two-column format. Real-world sheet accuracy is unverified. The benchmark uses stylus strokes composited onto generated tables, so its metrics should guide review design rather than stock-control decisions.
+Scans and review history remain local by default. The app binds to loopback.
