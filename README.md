@@ -9,9 +9,9 @@ Turn ruled stocktake sheets into source-linked inventory records. Upload a photo
 
 Load a labelled stocktake sheet, inspect a source crop, and review the row before export.
 
-[Watch the 15-second captioned walkthrough](https://raw.githubusercontent.com/Khushx11/handwritten-inventory-digitiser/main/docs/demo/walkthrough.mp4)
+[Watch the 15-second captioned walkthrough](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
 
-[![Handwritten Inventory Sheet Digitiser displaying a selected row and its source crops](docs/demo/preview.png)](https://raw.githubusercontent.com/Khushx11/handwritten-inventory-digitiser/main/docs/demo/walkthrough.mp4)
+[![Handwritten Inventory Sheet Digitiser displaying a selected row and its source crops](docs/demo/preview.png)](https://raw.githubusercontent.com/Khushx11/HandwrittenInventoryDigitiser/main/docs/demo/walkthrough.mp4)
 
 | What the reviewer sees | What to check before export |
 | --- | --- |
