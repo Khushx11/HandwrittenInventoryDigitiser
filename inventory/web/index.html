@@ -2,14 +2,14 @@
 <html lang="en-AU">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Handwritten Inventory Sheet Digitiser</title>
+  <title>SheetProof · Stocktake verification</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body data-step="session">
   <a class="skip" href="#source-view">Skip to source viewer</a>
   <header class="command">
-    <div class="brand"><span class="barcode" aria-hidden="true"></span>Stocktake / Verify</div>
+    <div class="brand"><span class="barcode" aria-hidden="true"></span>SheetProof</div>
     <label class="session-name"><span class="sr-only">Session name</span><input id="session-name" maxlength="80"></label>
     <span id="sheet-state" class="chip">Draft</span>
     <span id="session-progress" class="command-progress"></span>
@@ -24,7 +24,7 @@
   </nav>
   <main class="desk">
     <aside id="session-rail" class="rail" aria-label="Session">
-      <div class="eyebrow">Session register</div><h1>Verify a stocktake sheet</h1>
+      <div class="eyebrow">Session register</div><h1>Proof a stocktake sheet</h1>
       <p id="session-summary"></p>
       <p id="session-duplicates" class="warning" hidden></p>
       <div id="duplicate-review" hidden><label for="duplicate-sku">Repeated SKU</label><select id="duplicate-sku"></select><button id="review-duplicate" type="button">Review across sheets</button></div>
@@ -60,7 +60,11 @@
     <section id="source-view" class="source" aria-label="Source viewer" tabindex="-1">
       <header class="section-head"><div><div class="eyebrow">Source viewer</div><h2 id="sheet-heading">Source sheet</h2></div><div class="mono" id="model-provenance"></div></header>
       <p id="status" role="status" aria-live="polite"></p>
-      <div id="empty" class="empty"><span aria-hidden="true" class="empty-grid"></span><h2>Add a stocktake sheet to begin.</h2><p>Import photos or open a labelled example to inspect the handwriting.</p><button id="empty-import" class="primary" type="button">Choose sheets</button></div>
+      <div id="empty" class="empty">
+        <span aria-hidden="true" class="empty-grid"></span><span class="eyebrow">Stocktake verification</span>
+        <h2>Proof every count before it leaves the sheet.</h2><p>A local review workspace for handwritten stocktake sheets.</p>
+        <div class="actions"><button id="empty-import" class="primary" type="button">Open the workspace</button><a class="button" href="https://github.com/Khushx11/HandwrittenInventoryDigitiser#evaluation">See the benchmark</a></div>
+      </div>
       <div id="recovery" class="warning" hidden><strong>Extraction failed</strong><p id="recovery-detail"></p><p>Check the corners, flatten the page or retry with a sharper scan.</p><button id="recover-import" type="button">Return to import</button></div>
       <div id="source-content" hidden>
         <div class="viewer-tools">
@@ -135,7 +139,7 @@
     <div class="actions"><button value="cancel">Cancel</button><button id="keep-distinct" class="primary" value="confirm" disabled>Keep counts separate</button></div>
   </form></dialog>
   <dialog id="help" aria-labelledby="help-title"><form method="dialog"><button class="quiet" id="close-help">Close</button></form>
-    <h2 id="help-title">Stocktake / Verify</h2><p>Project by Khush Bhavin Maru. The app requires human approval before exporting any record. Natural-photograph accuracy remains unverified.</p>
+    <h2 id="help-title">SheetProof</h2><p>Project by Khush Bhavin Maru. The app requires human approval before exporting any record. Natural-photograph accuracy remains unverified.</p>
     <h3>Keyboard shortcuts</h3><p><kbd>N</kbd> Next flagged row · <kbd>A</kbd> Approve · <kbd>E</kbd> Exclude · <kbd>R</kbd> Reopen · <kbd>O</kbd> Toggle original · <kbd>+</kbd> / <kbd>−</kbd> Zoom · <kbd>Esc</kbd> Return to queue</p>
     <h3>Evidence</h3><p>On 72 clean composite rows, exact row accuracy was 52.8% for the original recogniser and 86.1% for the optional handwriting model. At the baseline 0.80 threshold, 12 of 72 clean rows passed without an observed error. Two wrong quantities passed under skew.</p>
     <p><a href="https://github.com/Khushx11/HandwrittenInventoryDigitiser/blob/main/docs/evaluation.md">Evaluation</a> · <a href="https://github.com/Khushx11/HandwrittenInventoryDigitiser/blob/main/docs/data.md">Data provenance</a></p>

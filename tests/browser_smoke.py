@@ -180,7 +180,7 @@ def run(url, record, check_touching=False):
         context = browser.new_context(**options)
         page = context.new_page()
         page.goto(url)
-        expect(page.get_by_role("heading", name="Verify a stocktake sheet")).to_be_visible()
+        expect(page.get_by_role("heading", name="Proof a stocktake sheet")).to_be_visible()
         caption(page, "Upload a ruled stocktake sheet to extract handwritten item IDs and quantities.", 11, record)
         page.locator("#file").set_input_files(root / "examples/ambiguous.png")
         page.get_by_role("button", name="Extract counts").click()
