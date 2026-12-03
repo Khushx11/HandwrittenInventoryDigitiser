@@ -60,6 +60,10 @@ python -m unittest discover -s tests -v
 
 The optional MNIST and PenDigits model scored **97.46%** and **93.40%** on their respective official test partitions. It reached **86.1% exact row accuracy** on the same clean writer-held-out stocktake composites. The benchmark still found wrong quantities above the simulated acceptance threshold. [Results and training instructions](docs/additional-handwriting.md)
 
+![Horizontal bar chart showing exact row accuracy of 52.8% for the original recogniser and 86.1% for the optional model on the same 72 clean composite rows.](docs/writer-benchmark.png)
+
+The chart uses the clean writer-held-out composite results. Accuracy on natural stocktake photographs remains unverified.
+
 ## Difficult scans
 
 Try **Blurred photo**, **Faint handwriting** or **Crowded digits** from the example selector. The app shows scan-quality warnings and flags faint recovered readings for review. An optional degradation-trained model improved exact rows in the paired blur tests. For difficult scans, enable the second-model check and conservative review policy. [Stress results and reproduction](docs/difficult-scans.md)
