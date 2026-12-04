@@ -50,3 +50,15 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(after["revision"], 1)
             self.assertEqual(after["rows"][0]["verified"]["quantity"], 7)
             self.assertEqual(after["history"][0]["after"]["quantity"], 7)
+
+    def test_session_snapshot_keeps_requested_sheet_order_and_revisions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory)
+            first = store.add(Image.new("RGB", (32, 32)), report())
+            second = store.add(Image.new("RGB", (32, 32)), report())
+            store.update(first, 1, "0012", "7", 0, "approve")
+            current, missing, older = store.snapshot([first, "0" * 32, second])
+            self.assertEqual(current["revision"], 1)
+            self.assertEqual(current["history"][0]["action"], "approve")
+            self.assertIsNone(missing)
+            self.assertEqual(older.get("revision", 0), 0)

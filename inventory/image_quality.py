@@ -24,3 +24,29 @@ def assess(image):
         warnings.append("Small image. Use the original scan or a closer photo.")
     return {"warnings": warnings, "contrast": round(contrast, 2),
             "edge_sharpness": round(sharpness, 3), "lighting_range": round(unevenness, 2)}
+
+
+def preflight(image):
+    """Advisory image checks before any recognition or sheet is saved."""
+    from .grid import detect, skew_angle
+
+    sample = image.copy()
+    sample.thumbnail((1100, 1100))
+    result = assess(sample)
+    warnings = [warning for warning in result["warnings"] if not warning.startswith("Small image.")]
+    if min(image.size) < 450:
+        warnings.append("Low resolution. Use the original scan or a closer photo.")
+    grey = np.asarray(sample.convert("L"))
+    h, w = grey.shape
+    edges = (grey[:3, :], grey[-3:, :], grey[:, :3], grey[:, -3:])
+    if any(np.mean(edge < 145) > .12 for edge in edges):
+        warnings.append("Possible cropped page edge. Check that both columns and the total row are visible.")
+    angle = skew_angle(sample)
+    if abs(angle) >= 6:
+        warnings.append("This looks skewed. Flatten the sheet or mark all four corners before extraction.")
+    else:
+        try:
+            detect(sample)
+        except ValueError:
+            warnings.append("Grid alignment is uncertain. If this looks skewed, mark the four page corners.")
+    return {"width": image.width, "height": image.height, "warnings": warnings}

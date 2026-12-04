@@ -25,7 +25,10 @@ if (!session) {
 const reports = new Map();
 const overviewReports = new Map();
 const pending = new Set();
+let revisionChecks = 0, queuedCapture;
 const loadErrors = new Map();
+const announcedRevisions = new Map();
+const latestRevision = id => Math.max(revisionOf(overviewReport(id)), announcedRevisions.get(id) ?? 0);
 let selected = null, selectedBySheet = new Map(), opening = 0, importing = false, restoring = false;
 let files = [], points = [], previewUrl, imageGeneration = 0, isOriginal = false, zoom = null, undo = null;
 const mobile = matchMedia('(max-width:799px)');
@@ -37,6 +40,11 @@ function overviewReport(id) {
   const overview = overviewReports.get(id);
   return !local || (overview && revisionOf(overview) > revisionOf(local)) ? overview : local;
 }
+
+const newerRevision = () => current() && latestRevision(current().sheet) > revisionOf(current());
+const exportBlocked = () => revisionChecks > 0 || restoring || newerRevision();
+const membershipMatches = entries => session.sheets.length === entries.length &&
+  entries.every((entry, index) => entry.id === session.sheets[index].id);
 
 const base = id => '/api/sheets/' + id;
 const sheetExportUrl = (result, format) => base(result.sheet) + '/' + format + '?revision=' + revisionOf(result);
@@ -58,6 +66,8 @@ async function persist(patch = {}) {
     const updated = existing
       ? {...existing, sheets: mergeSheets(existing.sheets, snapshot.sheets)}
       : snapshot;
+    updated.removed = [...new Set([...(updated.removed || []), ...(snapshot.removed || [])])];
+    updated.sheets = updated.sheets.filter(entry => !updated.removed.includes(entry.id));
     if ('name' in patch) updated.name = patch.name;
     if ('active' in patch) updated.active = patch.active;
     if (patch.distinctSku) {
@@ -66,6 +76,9 @@ async function persist(patch = {}) {
     if (patch.exportedSheet) {
       const entry = updated.sheets.find(item => item.id === patch.exportedSheet);
       if (entry) entry.exportedRevision = Math.max(entry.exportedRevision ?? 0, patch.exportedRevision);
+    }
+    if (updated.active && !updated.sheets.some(entry => entry.id === updated.active)) {
+      updated.active = updated.sheets[0]?.id ?? null;
     }
     const next = register.filter(item => item.id !== updated.id);
     const previousIndex = register.findIndex(item => item.id === updated.id);
@@ -85,14 +98,20 @@ async function persist(patch = {}) {
 function refreshRegister() {
   const saved = storage(sessionKey);
   if (!Array.isArray(saved?.sessions)) return false;
-  const previousLength = session.sheets.length;
+  const previous = session.sheets.map(entry => entry.id).join(',');
   const previousSessions = sessions.length;
   const shared = saved.sessions.find(item => item.id === session.id);
-  if (shared) session.sheets = mergeSheets(shared.sheets, session.sheets);
+  if (shared) {
+    session.removed = [...new Set([...(shared.removed || []), ...(session.removed || [])])];
+    session.sheets = mergeSheets(shared.sheets, session.sheets).filter(entry => !session.removed.includes(entry.id));
+    if (session.active && !session.sheets.some(entry => entry.id === session.active)) {
+      openSheet(session.sheets[0]?.id ?? null, false);
+    }
+  }
   for (const item of saved.sessions) {
     if (!sessions.some(entry => entry.id === item.id)) sessions.push(item);
   }
-  return session.sheets.length !== previousLength || sessions.length !== previousSessions;
+  return session.sheets.map(entry => entry.id).join(',') !== previous || sessions.length !== previousSessions;
 }
 window.addEventListener('storage', event => {
   if (event.key === sessionKey && refreshRegister()) {
@@ -101,7 +120,10 @@ window.addEventListener('storage', event => {
   }
   if (event.key === reviewChangeKey) {
     const change = storage(reviewChangeKey);
-    if (change && session.sheets.some(entry => entry.id === change.sheet)) refreshOverview([change.sheet]);
+    if (change && session.sheets.some(entry => entry.id === change.sheet)) {
+      announcedRevisions.set(change.sheet, Math.max(latestRevision(change.sheet), change.revision));
+      refreshOverview([change.sheet]);
+    }
   }
 });
 
@@ -114,8 +136,17 @@ async function api(path, options) {
 const post = (path, data) => api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
 async function refreshOverview(ids) {
   const activeSession = session.id;
+  if (!ids.length) return;
+  revisionChecks++;
+  syncControls();
+  renderSession();
   const results = await Promise.allSettled(ids.map(id => api(base(id))));
-  if (session.id !== activeSession) return;
+  revisionChecks--;
+  if (session.id !== activeSession) {
+    syncControls();
+    renderSession();
+    return;
+  }
   for (const result of results) {
     if (result.status !== 'fulfilled') continue;
     const report = result.value;
@@ -123,6 +154,7 @@ async function refreshOverview(ids) {
       overviewReports.set(report.sheet, report);
     }
   }
+  syncControls();
   renderSession();
 }
 
@@ -200,7 +232,7 @@ $('review-duplicate').addEventListener('click', () => {
 });
 $('distinct-counts').addEventListener('change', () => { $('keep-distinct').disabled = !$('distinct-counts').checked; });
 const sessionState = stats => stats.ready ? 'reconciled' : 'incomplete';
-const sessionExportBusy = () => importing || restoring || session.sheets.some(entry => pending.has(entry.id));
+const sessionExportBusy = () => importing || restoring || exportBlocked() || session.sheets.some(entry => pending.has(entry.id));
 function renderSession() {
   const stats = sessionStats();
   const count = session.sheets.length;
@@ -236,6 +268,10 @@ function renderSession() {
   $('session-total').textContent = `${stats.ready ? 'Session ready to export' : 'Session incomplete'} · ${stats.units} approved units on reconciled sheets · ${stats.unresolved.length} unresolved · ${stats.mismatch.length} mismatch`;
   $('session-csv').disabled = !stats.approved || sessionExportBusy();
   $('session-report').disabled = $('print-report').disabled = !count || sessionExportBusy();
+  const scanSizes = session.sheets.map(entry => overviewReport(entry.id)?.scan_bytes);
+  const scanMB = scanSizes.reduce((total, size) => total + (size ?? 0), 0) / 1_000_000;
+  $('storage-summary').textContent = `Local storage · ${count} sheets · ${scanMB.toFixed(2)} MB of scan images${scanSizes.some(size => size == null) ? ' (known sizes)' : ''}`;
+  $('remove-sheet').disabled = !session.active || importing || restoring || pending.size > 0;
   $('review-unresolved').disabled = !stats.unresolved.length;
   $('review-duplicate').disabled = sessionExportBusy();
 }
@@ -296,6 +332,15 @@ async function restore() {
   render();
   persist();
 }
+$('remove-sheet').addEventListener('click', async () => {
+  if ($('remove-sheet').disabled) return;
+  const id = session.active;
+  if (!window.confirm('Remove this sheet from the session? The scan and review history will stay on this machine.')) return;
+  session.removed = [...(session.removed || []), id];
+  session.sheets = session.sheets.filter(entry => entry.id !== id);
+  await openSheet(session.sheets[0]?.id ?? null, false);
+  $('status').textContent = 'Sheet removed from this session. Its local review history was retained.';
+});
 $('session-name').value = session.name;
 $('session-name').addEventListener('change', () => {
   session.name = $('session-name').value.trim() || 'Untitled session';
@@ -332,16 +377,57 @@ function selectFiles(incoming) {
     previewUrl = URL.createObjectURL(files[0]);
     $('input-preview').src = previewUrl;
   }
+  const photo = files.length === 1 ? files[0] : null;
+  $('quality-preview').hidden = !photo;
+  $('quality-warnings').replaceChildren();
+  if (photo) checkPhoto(photo);
   $('status').textContent = files.length ? `${files.length} selected. Extract counts when ready.` : '';
 }
 $('file').addEventListener('change', () => selectFiles($('file').files));
-$('capture').addEventListener('click', () => $('camera').click());
-$('camera').addEventListener('change', () => {
-  if ($('camera').files.length) {
-    $('file').value = '';
-    selectFiles($('camera').files);
-    importFiles();
+async function checkPhoto(photo) {
+  $('quality-state').textContent = 'Checking photo quality…';
+  try {
+    if (photo.size > 10_000_000) throw new Error('Choose an image of 10 MB or less.');
+    const quality = await post('/api/quality', {image: await encode(photo)});
+    if (files[0] !== photo || files.length !== 1) return;
+    $('quality-state').textContent = quality.warnings.length ? 'Check the photo before extraction.' : 'No preflight warnings.';
+    $('quality-warnings').replaceChildren(...quality.warnings.map(warning => node('li', warning)));
+  } catch (error) {
+    if (files[0] === photo && files.length === 1) $('quality-state').textContent = error.message;
   }
+}
+$('capture').addEventListener('click', () => $('capture-guide').showModal());
+$('capture-upload').addEventListener('click', () => {
+  $('capture-guide').close();
+  $('file').click();
+});
+$('launch-camera').addEventListener('click', () => {
+  $('capture-guide').close();
+  if (!('capture' in $('camera'))) {
+    $('capture-status').textContent = 'Camera unavailable · Upload a photo instead.';
+    return;
+  }
+  try { $('camera').click(); }
+  catch { $('capture-status').textContent = 'Camera unavailable · Upload a photo instead.'; }
+});
+function stageCapture(photo) {
+  $('file').value = '';
+  selectFiles([photo]);
+  applyStep('session');
+  togglePanel('rail', true);
+  $('capture-status').textContent = 'Photo ready. Check the page and mark corners if needed.';
+}
+$('camera').addEventListener('cancel', () => {
+  $('capture-status').textContent = 'Capture cancelled or unavailable · Upload a photo instead.';
+});
+$('camera').addEventListener('change', () => {
+  const [photo] = $('camera').files;
+  $('camera').value = '';
+  if (!photo) return;
+  if (importing) {
+    queuedCapture = photo;
+    $('capture-status').textContent = 'Photo queued. The current extraction will finish first.';
+  } else stageCapture(photo);
 });
 $('input-preview').addEventListener('click', event => {
   const preview = $('input-preview');
@@ -369,7 +455,7 @@ async function importFiles() {
     if (batch.length === 1 && $('corners').value) options.corners = JSON.parse($('corners').value);
   } catch { $('status').textContent = 'Enter four valid corner coordinates.'; return; }
   importing = true;
-  const controls = ['process', 'example', 'capture', 'file', 'new-session', 'session-register', 'rotation', 'strategy'];
+  const controls = ['process', 'example', 'file', 'new-session', 'session-register', 'rotation', 'strategy'];
   controls.forEach(id => { $(id).disabled = true; });
   $('recovery').hidden = true;
   document.body.classList.add('extracting');
@@ -420,6 +506,10 @@ async function importFiles() {
     $('import-progress').textContent = '';
     importing = false;
     controls.forEach(id => { $(id).disabled = false; });
+    if (queuedCapture) {
+      stageCapture(queuedCapture);
+      queuedCapture = null;
+    }
     renderSession();
   }
 }
@@ -593,11 +683,20 @@ function syncControls() {
   }
   $('total').disabled = saving;
   $('total-form').querySelector('button').disabled = saving;
+  const stale = newerRevision();
+  const stats = $('stats');
+  stats.hidden = Boolean(stale);
+  $('sheet-revision').hidden = !result;
+  $('sheet-revision').textContent = result ? 'Revision ' + revisionOf(result) : '';
+  $('revision-notice').hidden = !stale;
+  $('revision-notice').textContent = stale ?
+    `Session updated in another tab · Reload revision ${latestRevision(result.sheet)} before exporting.` : '';
+  $('refresh-revision').hidden = !stale;
   const csv = $('download-csv'), json = $('download-json');
   for (const [format, link, available] of [['csv', csv, result?.csv_available], ['json', json, result]]) {
-    if (available && !saving) link.href = sheetExportUrl(result, format);
+    if (available && !saving && !exportBlocked()) link.href = sheetExportUrl(result, format);
     else link.removeAttribute('href');
-    link.setAttribute('aria-disabled', String(!available || saving));
+    link.setAttribute('aria-disabled', String(!available || saving || exportBlocked()));
   }
   $('csv-note').hidden = !result || result.csv_available;
   $('undo').hidden = !undo || undo.sheet !== result?.sheet || Date.now() >= undo.until;
@@ -648,10 +747,16 @@ function render() {
   inspect();
   syncControls();
 }
+$('refresh-revision').addEventListener('click', () => openSheet(session.active, false));
+$('reload-revision').addEventListener('click', () => openSheet(session.active, false));
 async function updateReview(fields, {recordUndo = true, message = ''} = {}) {
   const result = current();
   if (!result || pending.has(result.sheet)) return false;
   const id = result.sheet;
+  if (newerRevision()) {
+    $('review-conflict').showModal();
+    return false;
+  }
   const before = result.report.rows.find(row => row.id === fields.row);
   pending.add(id);
   syncControls();
@@ -676,6 +781,10 @@ async function updateReview(fields, {recordUndo = true, message = ''} = {}) {
     if (fields.action === 'approve' && recordUndo) $('row-state').classList.add('stamp');
     return true;
   } catch (error) {
+    if (current()?.sheet === id && error.message.includes('This sheet changed')) {
+      await refreshOverview([id]);
+      if (current()?.sheet === id && !$('review-conflict').open) $('review-conflict').showModal();
+    }
     if (current()?.sheet === id) $(fields.action === 'confirm-total' ? 'export-status' : 'review-status').textContent = error.message;
     return false;
   } finally {
@@ -879,11 +988,11 @@ for (const format of ['json', 'csv']) {
   $('download-' + format).addEventListener('click', async event => {
     event.preventDefault();
     const result = current();
-    if (!result || pending.has(result.sheet) || (format === 'csv' && !result.csv_available)) return;
+    if (!result || exportBlocked() || pending.has(result.sheet) || (format === 'csv' && !result.csv_available)) return;
     const revision = revisionOf(result);
     let url = sheetExportUrl(result, format);
     const stillCurrent = () => current()?.sheet === result.sheet &&
-      revisionOf(current()) === revision && !pending.has(result.sheet);
+      revisionOf(current()) === revision && !exportBlocked() && !pending.has(result.sheet);
     if (result.export_status === 'mismatch') {
       const allowed = await confirmExport(
         `Approved sum differs from the printed total by ${result.reconciliation.difference} units. Export this revision anyway?`,
@@ -977,26 +1086,33 @@ async function exportSession(kind) {
   const id = session.id;
   const entries = [...session.sheets];
   restoring = true;
+  syncControls();
   renderSession();
   try {
-    const results = await Promise.allSettled(entries.map(entry => api(base(entry.id))));
+    const snapshot = () => post('/api/session-snapshot', {sheets: entries.map(entry => entry.id)});
+    const results = await snapshot();
     if (id !== session.id) return;
-    if (importing || session.sheets.length !== entries.length || entries.some(entry => pending.has(entry.id))) {
+    refreshRegister();
+    if (importing || !membershipMatches(entries) || entries.some(entry => pending.has(entry.id))) {
       $('export-status').textContent = 'The session changed while checking it. Try the export again.';
       return;
     }
     results.forEach((result, index) => {
       const cached = reports.get(entries[index].id);
-      if (result.status === 'fulfilled') {
-        if (!cached || (cached.report.revision ?? 0) <= (result.value.report.revision ?? 0)) reports.set(entries[index].id, result.value);
+      if (result) {
+        if (!cached || revisionOf(cached) <= revisionOf(result)) reports.set(entries[index].id, result);
         loadErrors.delete(entries[index].id);
       }
       else {
         reports.delete(entries[index].id);
         overviewReports.delete(entries[index].id);
-        loadErrors.set(entries[index].id, result.reason.message);
+        loadErrors.set(entries[index].id, 'Sheet not found.');
       }
     });
+    if (results.some(item => item && latestRevision(item.sheet) > revisionOf(item))) {
+      $('export-status').textContent = 'The session changed while checking it. Review the updated sheets and export again.';
+      return;
+    }
     render();
     const stats = sessionStats(), time = new Date().toISOString();
     const state = sessionState(stats);
@@ -1008,16 +1124,15 @@ async function exportSession(kind) {
           'I reviewed the exceptions and confirm exporting an incomplete session.');
         if (!accepted) return;
         const expected = new Map(stats.results.map(item => [item.sheet, revisionOf(item)]));
-        const checked = await Promise.allSettled(entries.map(entry => api(base(entry.id))));
+        const checked = await snapshot();
         if (id !== session.id) return;
         const changed = checked.some((result, index) => {
           const revision = expected.get(entries[index].id);
-          return result.status === 'fulfilled' ? revision !== revisionOf(result.value) : revision !== undefined;
+          return result ? revision !== revisionOf(result) : revision !== undefined;
         });
         if (changed) {
-          for (const result of checked) {
-            if (result.status !== 'fulfilled') continue;
-            const item = result.value;
+          for (const item of checked) {
+            if (!item) continue;
             if (!overviewReport(item.sheet) || revisionOf(item) > revisionOf(overviewReport(item.sheet))) {
               overviewReports.set(item.sheet, item);
             }
@@ -1028,8 +1143,8 @@ async function exportSession(kind) {
       }
       refreshRegister();
       if (id !== session.id) return;
-      if (importing || session.sheets.length !== entries.length || entries.some(entry => pending.has(entry.id)) ||
-          stats.results.some(item => revisionOf(overviewReport(item.sheet)) !== revisionOf(item))) {
+      if (importing || !membershipMatches(entries) || entries.some(entry => pending.has(entry.id)) ||
+          stats.results.some(item => latestRevision(item.sheet) !== revisionOf(item))) {
         $('export-status').textContent = 'The session changed while checking it. Review the updated sheets and export again.';
         return;
       }
@@ -1045,8 +1160,11 @@ async function exportSession(kind) {
         download(new Blob(['<!doctype html>' + doc.documentElement.outerHTML], {type: 'text/html;charset=utf-8'}), `stocktake-session-${state}.html`);
       }
     }
+  } catch (error) {
+    $('export-status').textContent = error.message;
   } finally {
     restoring = false;
+    syncControls();
     renderSession();
   }
 }

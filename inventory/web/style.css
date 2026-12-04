@@ -232,3 +232,10 @@ kbd{background:var(--paper);border:1px solid var(--rule);padding:1px 4px}
 }
 #import-progress{display:none}
 @media(max-width:799px){#import-progress:not(:empty){display:block;font:12px/1.5 var(--mono);color:var(--olive-dark)}}
+
+#quality-preview{margin-top:8px;padding:8px;border:1px solid var(--rule)}
+#quality-preview p,#capture-status{margin:0}
+#quality-warnings:not(:empty){margin:6px 0 0;padding-left:20px;color:#5c3b18}
+#capture-status:not(:empty){margin-top:8px}
+#revision-notice:not([hidden]){margin-bottom:4px}
+#sheet-revision{white-space:nowrap}

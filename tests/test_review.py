@@ -74,3 +74,21 @@ class ReviewTests(unittest.TestCase):
         first = prepare(data, 0.99)["rows"][0]
         self.assertIn("Scan quality needs review", first["flags"])
         self.assertIsNone(first["verified"])
+
+    def test_resolving_a_sheet_and_reopening_returns_to_partial(self):
+        data = report()
+        data["total"] = field("", "blank")
+        first, second = data["rows"]
+        approve(data, first, "0012", "7")
+        self.assertEqual(records(data)["export_status"], "partial")
+        self.assertEqual(second["count"]["state"], "blank")
+        exclude(second, "Blank count")
+        self.assertEqual(records(data)["export_status"], "unreconciled")
+        confirm_total(data, "14")
+        self.assertEqual(records(data)["export_status"], "mismatch")
+        self.assertEqual(reconcile(data)["difference"], -7)
+        confirm_total(data, "7")
+        self.assertEqual(records(data)["export_status"], "reconciled")
+        first["verified"] = None
+        self.assertEqual(records(data)["export_status"], "partial")
+        self.assertIsNone(reconcile(data)["difference"])

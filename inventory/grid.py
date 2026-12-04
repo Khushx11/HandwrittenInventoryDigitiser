@@ -17,14 +17,18 @@ def line_centres(projection, threshold):
     return [int(round(part.mean())) for part in sections if len(part)]
 
 
-def deskew(image):
+def skew_angle(image):
     mask = ink(image)
     sample = mask[::3, ::3]
     angles = range(-8, 9)
     def score(angle):
         rotated = ndimage.rotate(sample, angle, reshape=False, order=0)
         return np.square(rotated.sum(axis=1, dtype=float)).sum()
-    angle = max(angles, key=lambda a: (score(a), -abs(a)))
+    return max(angles, key=lambda a: (score(a), -abs(a)))
+
+
+def deskew(image):
+    angle = skew_angle(image)
     return image.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor="white") if angle else image
 
 
@@ -38,7 +42,7 @@ def detect(image):
             horizontal = ndimage.binary_opening(mask, structure=np.ones((1, max(3, image.width//9))))
         x = line_centres(vertical.sum(axis=0), image.height * 0.46)
         y = line_centres(horizontal.sum(axis=1), image.width * 0.45)
-        if (len(x) == 3 and 4 <= len(y) <= 32
+        if (len(x) == 3 and 4 <= len(y) <= 103
                 and min(np.diff(x)) >= 24 and min(np.diff(y)) >= 22):
             return x, y
     raise ValueError("Could not locate a two-column ruled grid. Crop or straighten the page and retry.")

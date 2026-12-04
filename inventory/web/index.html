@@ -12,6 +12,7 @@
     <div class="brand"><span class="barcode" aria-hidden="true"></span>SheetProof</div>
     <label class="session-name"><span class="sr-only">Session name</span><input id="session-name" maxlength="80"></label>
     <span id="sheet-state" class="chip">Draft</span>
+    <span id="sheet-revision" class="chip mono" hidden></span>
     <span id="session-progress" class="command-progress"></span>
     <span id="command-model" class="command-model mono"></span>
     <span class="local-chip">Local only</span>
@@ -26,13 +27,15 @@
     <aside id="session-rail" class="rail" aria-label="Session">
       <div class="eyebrow">Session register</div><h1>Proof a stocktake sheet</h1>
       <p id="session-summary"></p>
+      <p id="storage-summary" class="quiet-note"></p>
+      <button id="remove-sheet" type="button" class="quiet" disabled>Remove sheet from session</button>
       <p id="session-duplicates" class="warning" hidden></p>
       <div id="duplicate-review" hidden><label for="duplicate-sku">Repeated SKU</label><select id="duplicate-sku"></select><button id="review-duplicate" type="button">Review across sheets</button></div>
       <div id="sheet-queue" class="sheet-queue" aria-label="Sheets in this session"></div>
       <button id="new-session" class="quiet" type="button">Start new session</button>
       <select id="session-register" aria-label="Open saved session" hidden></select>
       <section class="rail-section" aria-label="Import stocktake sheet">
-        <h2>Add sheets</h2>
+        <h2>Add sheets</h2><p class="quiet-note">Best with a flat, evenly lit sheet.</p>
         <form id="upload">
           <label for="file">Stocktake image</label><input type="file" id="file" multiple accept="image/png,image/jpeg,image/webp">
           <button id="capture" type="button">Capture with phone</button>
@@ -42,6 +45,8 @@
           <label for="strategy">Recognition method</label><select id="strategy"><option value="cell">Cell-first</option><option value="page">Page-first baseline</option></select>
           <button type="submit" class="primary" id="process">Extract counts</button>
           <p id="import-progress" role="status"></p>
+          <p id="capture-status" role="status"></p>
+          <section id="quality-preview" aria-label="Photo quality before extraction" hidden><p id="quality-state" role="status"></p><ul id="quality-warnings"></ul></section>
         </form>
         <details id="perspective" hidden><summary>Correct perspective with four corners</summary>
           <p>Mark corners clockwise from the top left, or enter pixel coordinates.</p>
@@ -60,6 +65,7 @@
     <section id="source-view" class="source" aria-label="Source viewer" tabindex="-1">
       <header class="section-head"><div><div class="eyebrow">Source viewer</div><h2 id="sheet-heading">Source sheet</h2></div><div class="mono" id="model-provenance"></div></header>
       <p id="status" role="status" aria-live="polite"></p>
+      <p id="revision-notice" class="warning" role="status" hidden></p><button id="refresh-revision" type="button" hidden>Reload latest revision</button>
       <div id="empty" class="empty">
         <span aria-hidden="true" class="empty-grid"></span><span class="eyebrow">Stocktake verification</span>
         <h2>Proof every count before it leaves the sheet.</h2><p>A local review workspace for handwritten stocktake sheets.</p>
@@ -128,6 +134,18 @@
     <p id="export-status" role="status"></p>
   </footer>
 
+  <dialog id="capture-guide" aria-labelledby="capture-guide-title">
+    <form method="dialog">
+      <h2 id="capture-guide-title">Frame the stocktake sheet</h2>
+      <ul><li>Keep the full page inside the frame.</li><li>Avoid glare and shadows.</li><li>Keep the sheet flat.</li><li>Include both columns and the total row.</li></ul>
+      <p>Camera unavailable · Upload a photo instead.</p>
+      <div class="actions"><button value="cancel">Cancel</button><button id="capture-upload" type="button">Upload a photo</button><button id="launch-camera" type="button" class="primary">Open camera</button></div>
+    </form>
+  </dialog>
+  <dialog id="review-conflict" aria-labelledby="conflict-title"><form method="dialog">
+    <h2 id="conflict-title">Review revision changed</h2><p>This row changed in another tab. Reload the latest revision before approving.</p>
+    <div class="actions"><button value="cancel">Close</button><button id="reload-revision" class="primary" value="reload">Reload latest revision</button></div>
+  </form></dialog>
   <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-copy">
     <form method="dialog"><h2 id="confirm-title">Confirm export</h2><p id="confirm-copy"></p><label class="check"><input id="confirm-check" type="checkbox"> <span id="confirm-label">I reviewed this warning.</span></label>
     <div class="actions"><button value="cancel">Cancel</button><button id="confirm-export" class="destructive" value="confirm" disabled>Confirm</button></div></form>

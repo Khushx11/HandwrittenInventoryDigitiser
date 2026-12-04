@@ -77,6 +77,86 @@ def check_sheet_switch(page, url):
     expect(page.locator(".sheet-tab")).to_have_count(2)
 
 
+def check_desk_hardening(browser, url, root):
+    from time import monotonic
+    from PIL import Image, ImageDraw
+
+    clean = root / "examples" / "clean.png"
+    with browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(url)
+        page.locator("#capture").click()
+        expect(page.locator("#capture-guide")).to_contain_text("Include both columns and the total row")
+        page.locator("#launch-camera").click()
+        expect(page.locator("#capture-status")).to_contain_text("Upload a photo instead")
+        assert page.locator("#camera").get_attribute("capture") == "environment"
+        page.locator("#camera").set_input_files(clean)
+        expect(page.locator("#capture-status")).to_contain_text("Photo ready")
+        expect(page.locator("#quality-state")).to_have_text(re.compile("preflight warnings|Check the photo"))
+        page.locator("#camera").dispatch_event("cancel")
+        expect(page.locator("#capture-status")).to_contain_text("Capture cancelled")
+        expect(page.locator("#perspective")).to_be_visible()
+
+        # Same labelled scan, separate file bytes for a capacity test only.
+        scan = clean.read_bytes()
+        files = [{"name": f"capacity-{i}.png", "mimeType": "image/png",
+                  "buffer": scan + bytes([i])} for i in range(19)]
+        sheet = Image.new("RGB", (460, 2840), "white")
+        draw = ImageDraw.Draw(sheet)
+        for i in range(103):
+            y = 36 + i * 27
+            draw.line((20, y, 440, y), fill="black", width=3)
+            if 1 <= i <= 100:
+                draw.text((35, y + 5), "0074", fill="black")
+                draw.text((240, y + 5), "7", fill="black")
+        for x in (20, 200, 440):
+            draw.line((x, 36, x, 36 + 102 * 27), fill="black", width=3)
+        from io import BytesIO
+        encoded = BytesIO()
+        sheet.save(encoded, format="PNG")
+        files.append({"name": "100-rows.png", "mimeType": "image/png", "buffer": encoded.getvalue()})
+        page.locator("#file").set_input_files(files)
+        start = monotonic()
+        page.locator("#process").click()
+        expect(page.locator("#import-progress")).to_contain_text("Reading the sheet")
+        page.locator("#camera").set_input_files(clean)
+        expect(page.locator("#capture-status")).to_contain_text("Photo queued")
+        expect(page.locator(".sheet-tab")).to_have_count(20, timeout=90_000)
+        expect(page.locator("#capture-status")).to_contain_text("Photo ready")
+        print(f"20-sheet capacity batch: {monotonic() - start:.1f} s (local fixture workload)")
+        expect(page.locator("#storage-summary")).to_contain_text("20 sheets")
+        page.locator(".sheet-tab").filter(has_text="100-rows.png").click()
+        page.locator("#filter").select_option("all")
+        expect(page.locator(".row-button")).to_have_count(100)
+        image_requests = []
+        page.on("request", lambda request: image_requests.append(request.url) if request.url.endswith("/image") else None)
+        for index in (0, 1, 2):
+            page.locator(".row-button").nth(index).click()
+        assert not image_requests
+        for width in (390, 480, 800, 1024, 1280, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth"), width
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator('[data-step="review"]').click()
+        page.locator(".row-button").first.click()
+        expect(page.locator("#mobile-crops")).to_be_visible()
+        assert page.locator("#mobile-crops canvas").count() == 2
+
+        page.set_viewport_size({"width": 1440, "height": 900})
+        other = context.new_page()
+        other.goto(url)
+        expect(other.locator(".sheet-tab")).to_have_count(20)
+        sheet_id = page.locator(".sheet-tab").filter(has_text="100-rows.png").get_attribute("data-sheet")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#remove-sheet").click()
+        expect(other.locator(".sheet-tab")).to_have_count(19)
+        other.locator("#session-name").fill("Retained session")
+        other.locator("#session-name").press("Tab")
+        page.reload()
+        expect(page.locator(".sheet-tab")).to_have_count(19)
+        assert page.request.get(url.rstrip("/") + "/api/sheets/" + sheet_id).ok
+
+
 def check_concurrent_tabs(browser, url, root):
     with browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True) as context:
         first = context.new_page()
@@ -110,12 +190,12 @@ def check_concurrent_tabs(browser, url, root):
         first.locator("#approve").click()
         expect(first.locator("#row-state")).to_have_text("Approved")
         expect(second.locator("#session-summary")).to_contain_text("1 approved rows")
-        expect(second.locator("#session-csv")).to_be_enabled()
+        expect(second.locator("#session-csv")).to_be_disabled()
+        stale_url = first.locator("#download-csv").get_attribute("href")
+        assert stale_url and stale_url.endswith("?revision=1")
         first.locator("#export-menu summary").click()
         first.get_by_role("button", name="Export session CSV").click()
         expect(first.locator("#confirmation")).to_be_visible()
-        stale_url = first.locator("#download-csv").get_attribute("href")
-        assert stale_url and stale_url.endswith("?revision=1")
         endpoint = url.rstrip("/") + stale_url.split("/csv")[0] + "/review"
         assert second.request.post(endpoint, data={"row": 1, "revision": 1, "action": "reopen"}).ok
         assert second.request.post(endpoint, data={
@@ -127,13 +207,16 @@ def check_concurrent_tabs(browser, url, root):
         first.locator("#confirm-export").click()
         expect(first.locator("#export-status")).to_contain_text("The session changed while confirming")
         assert not downloads
-        expect(first.locator("#stats")).to_contain_text("Approved sum 0")
-        first.locator("#download-csv").click()
-        expect(first.locator("#export-status")).to_contain_text("Reopen the sheet before exporting")
+        expect(first.locator("#revision-notice")).to_contain_text("Reload revision 3")
+        expect(first.locator("#stats")).to_be_hidden()
+        expect(first.locator("#download-csv")).to_have_attribute("aria-disabled", "true")
+        first.locator("#reopen").click()
+        expect(first.locator("#review-conflict")).to_be_visible()
         assert first.request.get(url.rstrip("/") + stale_url.split("?")[0]).status == 409
         assert first.request.get(url.rstrip("/") + stale_url).status == 409
         assert first.request.get(url.rstrip("/") + stale_url.replace("/csv", "/json")).status == 409
-        first.locator(".sheet-tab").filter(has_text="clean.png").click()
+        first.locator("#reload-revision").click()
+        expect(first.locator("#sheet-revision")).to_have_text("Revision 3")
         expect(first.locator("#stats")).to_contain_text("Approved sum 7")
         first.locator("#export-menu summary").click()
         with first.expect_download() as capture:
@@ -324,13 +407,14 @@ def run(url, record, check_touching=False):
             assert row["export_status"] == "mismatch" and row["total_difference"] == "-67"
             page.get_by_label("Example condition").select_option("heavy-blur")
             page.get_by_role("button", name="Load labelled example").click()
-            expect(page.get_by_text("Soft edges detected.", exact=False)).to_be_visible(timeout=20_000)
+            expect(page.locator("#scan-warnings").get_by_text("Soft edges detected.", exact=False)).to_be_visible(timeout=20_000)
         if not record and not check_touching:
             page.get_by_role("button", name="Start new session").click()
             check_sheet_switch(page, url)
             check_session(context.new_page(), url, root)
             check_disagreement(context.new_page(), url)
             check_concurrent_tabs(browser, url, root)
+            check_desk_hardening(browser, url, root)
         if check_touching:
             page.get_by_label("Example condition").select_option("crowded")
             page.get_by_role("button", name="Load labelled example").click()

@@ -62,6 +62,21 @@ class Store:
             report["history"] = self.history(connection, sheet)
             return report
 
+    def snapshot(self, sheets):
+        """Read the requested sheets and histories from one SQLite snapshot."""
+        with self.connect() as connection:
+            connection.execute("BEGIN")
+            reports = []
+            for sheet in sheets:
+                try:
+                    report = self.read(connection, sheet)
+                except KeyError:
+                    reports.append(None)
+                    continue
+                report["history"] = self.history(connection, sheet)
+                reports.append(report)
+            return reports
+
     def update(self, sheet, row_id, sku, quantity, revision, action, reason=None):
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")

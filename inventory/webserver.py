@@ -15,7 +15,7 @@ import re
 from .export import as_csv, records, status
 from .fixtures import sheet
 from .geometry import decode, rectify
-from .image_quality import assess
+from .image_quality import assess, preflight
 from .pipeline import extract
 from .review import prepare, reconcile
 from .store import Store
@@ -71,7 +71,14 @@ def handler_for(store, classifier=None):
 
         def report(self, sheet_id, report):
             reconciliation = reconcile(report)
+            image_sizes = 0
+            for suffix in (".png", "-original.png"):
+                try:
+                    image_sizes += (store.directory / (sheet_id + suffix)).stat().st_size
+                except FileNotFoundError:
+                    continue
             return {"sheet": sheet_id, "report": report, "reconciliation": reconciliation,
+                    "scan_bytes": image_sizes,
                     "export_status": status(reconciliation),
                     "csv_available": any(row.get("verified") is not None for row in report["rows"])}
 
@@ -138,8 +145,11 @@ def handler_for(store, classifier=None):
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise ValueError("Expected an object.")
-                if self.path == "/api/sheets":
+                if self.path in {"/api/quality", "/api/sheets"}:
                     original = decode(base64.b64decode(data["image"], validate=True))
+                    if self.path == "/api/quality":
+                        self.json(preflight(original))
+                        return
                     rotation = data.get("rotation", 0)
                     if rotation not in (0, 90, 180, 270):
                         raise ValueError("Unsupported rotation.")
@@ -162,6 +172,17 @@ def handler_for(store, classifier=None):
                     report["review_cutoff"] = cutoff
                     sheet_id = store.add(aligned, prepare(report, cutoff), original=original)
                     self.json(self.report(sheet_id, store.get(sheet_id)), HTTPStatus.CREATED)
+                elif self.path == "/api/session-snapshot":
+                    ids = data.get("sheets")
+                    if not isinstance(ids, list) or any(
+                        not isinstance(sheet, str) or not re.fullmatch(r"[a-f0-9]{32}", sheet)
+                        for sheet in ids
+                    ) or len(set(ids)) != len(ids):
+                        raise ValueError("Select distinct sheet IDs.")
+                    self.json([
+                        self.report(sheet, report) if report is not None else None
+                        for sheet, report in zip(ids, store.snapshot(ids), strict=True)
+                    ])
                 elif (match := SHEET.fullmatch(self.path)) and match[2] == "review":
                     report = store.update(match[1], data["row"], data.get("sku"), data.get("quantity"),
                                           data["revision"], data["action"], data.get("reason"))
