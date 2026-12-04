@@ -501,10 +501,11 @@ def run(url, record, check_touching=False):
         if check_touching:
             page.get_by_label("Example condition").select_option("crowded")
             page.get_by_role("button", name="Load labelled example").click()
-            suggestion = page.get_by_role("button", name=re.compile("touching-digit suggestion")).first
+            expect(page.locator("#sheet-heading")).to_have_text("crowded.png")
+            suggestion = page.locator(".row-button").filter(has_text="touching-digit suggestion").first
             expect(suggestion).to_be_visible(timeout=20_000)
             suggestion.click()
-            expect(page.get_by_text("Catalogue SKU suggested from touching digits", exact=False)).to_be_visible()
+            expect(page.locator("#model-comparison")).to_contain_text("Possible SKU")
             expect(page.get_by_label("SKU", exact=True)).to_have_value("")
         video = page.video
         context.close()

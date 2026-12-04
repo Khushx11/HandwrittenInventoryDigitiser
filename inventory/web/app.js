@@ -585,8 +585,14 @@ function renderRows() {
     const summary = node('strong', `Row ${rowLabel(row)} · ${row.verified?.sku || row.sku.raw || '—'} · ${quantity}`, 'mono');
     const state = rowState(row);
     card.append(summary, node('span', state, 'chip ' + (row.verified ? 'approved' : row.exclusion_reason ? 'excluded' : '')));
-    const reason = row.exclusion_reason || row.flags[0];
-    if (reason) card.append(node('span', reason, 'row-reason'));
+    const suggestion = !resolved(row) && row.sku.segmentation_suggestion;
+    const reason = row.exclusion_reason || (suggestion ? 'SKU touching-digit suggestion needs review' : row.flags[0]);
+    if (reason) {
+      const reasonLabel = node('span', reason, 'row-reason');
+      reasonLabel.id = 'row-reason-' + row.id;
+      card.setAttribute('aria-describedby', reasonLabel.id);
+      card.append(reasonLabel);
+    }
     const score = Math.min(row.sku.confidence, row.count.confidence);
     const meter = document.createElement('meter');
     meter.value = Number.isFinite(score) ? score : 0;
