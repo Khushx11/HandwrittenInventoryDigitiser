@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 const node = (tag, text = '', className = '') => Object.assign(document.createElement(tag), {textContent: text, className});
 const sessionKey = 'stocktake-desk-v1';
+const reviewChangeKey = sessionKey + ':review-change';
 const validId = value => /^[a-f0-9]{32}$/.test(value || '');
 const newSession = () => ({
   id: crypto.randomUUID(), name: 'Stocktake · ' + new Intl.DateTimeFormat('en-AU', {dateStyle: 'medium'}).format(new Date()),
@@ -22,6 +23,7 @@ if (!session) {
   sessions.push(session);
 }
 const reports = new Map();
+const overviewReports = new Map();
 const pending = new Set();
 const loadErrors = new Map();
 let selected = null, selectedBySheet = new Map(), opening = 0, importing = false, restoring = false;
@@ -30,6 +32,12 @@ const mobile = matchMedia('(max-width:799px)');
 const current = () => reports.get(session.active);
 const activeRow = () => current()?.report.rows.find(row => row.id === selected);
 const revisionOf = result => result?.report.revision ?? 0;
+function overviewReport(id) {
+  const local = reports.get(id);
+  const overview = overviewReports.get(id);
+  return !local || (overview && revisionOf(overview) > revisionOf(local)) ? overview : local;
+}
+
 const base = id => '/api/sheets/' + id;
 const sheetExportUrl = (result, format) => base(result.sheet) + '/' + format + '?revision=' + revisionOf(result);
 const resolved = row => Boolean(row.verified || row.exclusion_reason);
@@ -87,7 +95,14 @@ function refreshRegister() {
   return session.sheets.length !== previousLength || sessions.length !== previousSessions;
 }
 window.addEventListener('storage', event => {
-  if (event.key === sessionKey && refreshRegister()) renderSession();
+  if (event.key === sessionKey && refreshRegister()) {
+    renderSession();
+    refreshOverview(session.sheets.filter(entry => !overviewReport(entry.id)).map(entry => entry.id));
+  }
+  if (event.key === reviewChangeKey) {
+    const change = storage(reviewChangeKey);
+    if (change && session.sheets.some(entry => entry.id === change.sheet)) refreshOverview([change.sheet]);
+  }
 });
 
 async function api(path, options) {
@@ -97,6 +112,25 @@ async function api(path, options) {
   return content;
 }
 const post = (path, data) => api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+async function refreshOverview(ids) {
+  const activeSession = session.id;
+  const results = await Promise.allSettled(ids.map(id => api(base(id))));
+  if (session.id !== activeSession) return;
+  for (const result of results) {
+    if (result.status !== 'fulfilled') continue;
+    const report = result.value;
+    if (!overviewReport(report.sheet) || revisionOf(report) > revisionOf(overviewReport(report.sheet))) {
+      overviewReports.set(report.sheet, report);
+    }
+  }
+  renderSession();
+}
+
+window.addEventListener('focus', () => {
+  refreshRegister();
+  refreshOverview(session.sheets.map(entry => entry.id));
+});
+
 const models = report => [report.models?.primary, report.models?.comparison].filter(Boolean);
 const stateNames = {partial: 'In review', unreconciled: 'Unreconciled', 'ocr-match': 'OCR match', mismatch: 'Mismatch', reconciled: 'Reconciled'};
 const stateLabel = result => stateNames[result?.export_status] || 'Draft';
@@ -104,8 +138,8 @@ const stateLabel = result => stateNames[result?.export_status] || 'Draft';
 function conflicts() {
   const candidates = new Map(), evidence = new Map();
   for (const entry of session.sheets) {
-    for (const row of reports.get(entry.id)?.report.rows || []) {
-      const result = reports.get(entry.id);
+    const result = overviewReport(entry.id);
+    for (const row of result?.report.rows || []) {
       const sku = row.verified?.sku || row.sku.raw;
       if (row.exclusion_reason || !Object.hasOwn(result.report.catalogue.items, sku)) continue;
       const sources = candidates.get(sku) || new Set();
@@ -124,7 +158,7 @@ function conflicts() {
   return {candidates: repeated, unreviewed, evidence, keys};
 }
 function sessionStats() {
-  const results = session.sheets.map(item => reports.get(item.id));
+  const results = session.sheets.map(item => overviewReport(item.id));
   const loaded = results.filter(Boolean);
   const reconciled = loaded.filter(item => item.export_status === 'reconciled');
   const mismatch = loaded.filter(item => item.export_status === 'mismatch');
@@ -182,7 +216,7 @@ function renderSession() {
   if (stats.duplicates.candidates.includes(previousSku)) duplicatePicker.value = previousSku;
   $('duplicate-review').hidden = !stats.duplicates.candidates.length;
   $('sheet-queue').replaceChildren(...session.sheets.map((entry, index) => {
-    const result = reports.get(entry.id);
+    const result = overviewReport(entry.id);
     const count = result?.report.rows.filter(row => row.flags.length && !resolved(row)).length;
     const label = loadErrors.has(entry.id) ? 'Unavailable' : stateLabel(result);
     const tab = node('button', '', 'sheet-tab');
@@ -625,6 +659,9 @@ async function updateReview(fields, {recordUndo = true, message = ''} = {}) {
   try {
     const updated = await post(base(id) + '/review', {...fields, revision: result.report.revision ?? 0});
     reports.set(id, updated);
+    try {
+      localStorage.setItem(reviewChangeKey, JSON.stringify({sheet: id, revision: revisionOf(updated)}));
+    } catch { /* Other tabs can still refresh on focus. */ }
     if (current()?.sheet !== id) { renderSession(); return false; }
     if (recordUndo && before) {
       const action = {sheet: id, row: before.id, before: before.verified || before.exclusion_reason,
@@ -954,18 +991,48 @@ async function exportSession(kind) {
         if (!cached || (cached.report.revision ?? 0) <= (result.value.report.revision ?? 0)) reports.set(entries[index].id, result.value);
         loadErrors.delete(entries[index].id);
       }
-      else { reports.delete(entries[index].id); loadErrors.set(entries[index].id, result.reason.message); }
+      else {
+        reports.delete(entries[index].id);
+        overviewReports.delete(entries[index].id);
+        loadErrors.set(entries[index].id, result.reason.message);
+      }
     });
     render();
     const stats = sessionStats(), time = new Date().toISOString();
     const state = sessionState(stats);
     if (kind === 'csv') {
       if (!stats.approved) { $('export-status').textContent = 'Approve at least one count to export session CSV.'; return; }
-      if (!stats.ready && !await confirmExport(
-        `Session incomplete. ${stats.mismatch.length} mismatches, ${stats.unresolved.length} sheets with unresolved rows and ${stats.duplicates.unreviewed.length} repeated SKUs needing review. Export approved records separately?`,
-        'I reviewed the exceptions and confirm exporting an incomplete session.')) return;
-      if (id !== session.id || importing || session.sheets.length !== entries.length || pending.size ||
-          stats.results.some(item => reports.get(item.sheet) !== item)) return;
+      if (!stats.ready) {
+        const accepted = await confirmExport(
+          `Session incomplete. ${stats.mismatch.length} mismatches, ${stats.unresolved.length} sheets with unresolved rows and ${stats.duplicates.unreviewed.length} repeated SKUs needing review. Export approved records separately?`,
+          'I reviewed the exceptions and confirm exporting an incomplete session.');
+        if (!accepted) return;
+        const expected = new Map(stats.results.map(item => [item.sheet, revisionOf(item)]));
+        const checked = await Promise.allSettled(entries.map(entry => api(base(entry.id))));
+        if (id !== session.id) return;
+        const changed = checked.some((result, index) => {
+          const revision = expected.get(entries[index].id);
+          return result.status === 'fulfilled' ? revision !== revisionOf(result.value) : revision !== undefined;
+        });
+        if (changed) {
+          for (const result of checked) {
+            if (result.status !== 'fulfilled') continue;
+            const item = result.value;
+            if (!overviewReport(item.sheet) || revisionOf(item) > revisionOf(overviewReport(item.sheet))) {
+              overviewReports.set(item.sheet, item);
+            }
+          }
+          $('export-status').textContent = 'The session changed while confirming. Review the updated sheets and export again.';
+          return;
+        }
+      }
+      refreshRegister();
+      if (id !== session.id) return;
+      if (importing || session.sheets.length !== entries.length || entries.some(entry => pending.has(entry.id)) ||
+          stats.results.some(item => revisionOf(overviewReport(item.sheet)) !== revisionOf(item))) {
+        $('export-status').textContent = 'The session changed while checking it. Review the updated sheets and export again.';
+        return;
+      }
       download(sessionCSV(stats, time), `stocktake-session-${state}.csv`);
     } else {
       const report = reportContent(stats, time);

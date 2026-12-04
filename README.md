@@ -25,7 +25,7 @@ Formerly Handwritten Inventory Sheet Digitiser.
 | Workspace | Local stocktake session verification desk |
 | Input | PNG, JPEG or WebP up to 10 MB per image |
 | Sheet format | Two ruled columns, a header and a final total row. The total may be blank. |
-| Session support | Multiple sheets with recovery after reload in the same browser. Current browsers serialise session updates across tabs. |
+| Session support | Multiple sheets with recovery after reload in the same browser. Current browsers serialise session updates across tabs and refresh the session summary after reviews in another tab. |
 | Review | Exception-first. Every exported count requires explicit human approval. |
 | Output | Sheet CSV or JSON, session CSV and a printable review record |
 | Storage | SQLite review history and local scan files. Session register stored in the browser. |
@@ -192,7 +192,7 @@ The sheet benchmark composites stylus strokes onto generated tables. The measure
 | Ready to export | Every sheet matches a reviewer-confirmed total and repeated counts are resolved | `stocktake-session-reconciled.csv` |
 | Exported | Download confirmation for the file just produced. The file keeps its reconciliation state. | State remains in the filename |
 
-Sheet downloads are bound to the revision displayed in the desk. If another tab saved a change, reopen the sheet to review that revision before exporting. A mismatch requires explicit confirmation for that revision. An incomplete session CSV requires acknowledgement and contains approved records only. CSV becomes available after the first approval. Use JSON for a sheet with no approved rows. SKU values retain leading zeros on disk. Select **text** for the SKU column when importing into a spreadsheet. The printed total never fills a missing quantity.
+Sheet downloads are bound to the revision displayed in the desk. If another tab saved a change, reopen the sheet to review that revision before exporting. A mismatch requires explicit confirmation for that revision. An incomplete session CSV requires acknowledgement and contains approved records only. If any sheet changes while that confirmation is open, review the updated session and retry the export. CSV becomes available after the first approval. Use JSON for a sheet with no approved rows. SKU values retain leading zeros on disk. Select **text** for the SKU column when importing into a spreadsheet. The printed total never fills a missing quantity.
 
 <img src="docs/demo/print-record.png" width="820" alt="Printable verification record showing sheet totals, approved rows, model identifiers and unresolved row IDs for a multi-sheet session.">
 

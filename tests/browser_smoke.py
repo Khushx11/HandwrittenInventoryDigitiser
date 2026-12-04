@@ -109,6 +109,11 @@ def check_concurrent_tabs(browser, url, root):
         first.locator("#quantity").fill("0")
         first.locator("#approve").click()
         expect(first.locator("#row-state")).to_have_text("Approved")
+        expect(second.locator("#session-summary")).to_contain_text("1 approved rows")
+        expect(second.locator("#session-csv")).to_be_enabled()
+        first.locator("#export-menu summary").click()
+        first.get_by_role("button", name="Export session CSV").click()
+        expect(first.locator("#confirmation")).to_be_visible()
         stale_url = first.locator("#download-csv").get_attribute("href")
         assert stale_url and stale_url.endswith("?revision=1")
         endpoint = url.rstrip("/") + stale_url.split("/csv")[0] + "/review"
@@ -116,8 +121,13 @@ def check_concurrent_tabs(browser, url, root):
         assert second.request.post(endpoint, data={
             "row": 1, "revision": 2, "action": "approve", "sku": "0074", "quantity": "7",
         }).ok
+        downloads = []
+        first.on("download", lambda item: downloads.append(item))
+        first.locator("#confirm-check").check()
+        first.locator("#confirm-export").click()
+        expect(first.locator("#export-status")).to_contain_text("The session changed while confirming")
+        assert not downloads
         expect(first.locator("#stats")).to_contain_text("Approved sum 0")
-        first.locator("#export-menu summary").click()
         first.locator("#download-csv").click()
         expect(first.locator("#export-status")).to_contain_text("Reopen the sheet before exporting")
         assert first.request.get(url.rstrip("/") + stale_url.split("?")[0]).status == 409
@@ -130,6 +140,14 @@ def check_concurrent_tabs(browser, url, root):
             first.get_by_role("link", name="Export CSV").click()
         row = next(csv.DictReader(StringIO(capture.value.path().read_text())))
         assert (row["sku"], row["quantity"]) == ("0074", "7")
+        first.locator("#export-menu summary").click()
+        first.get_by_role("button", name="Export session CSV").click()
+        expect(first.locator("#confirmation")).to_be_visible()
+        first.locator("#confirm-check").check()
+        with first.expect_download() as capture:
+            first.locator("#confirm-export").click()
+        row = next(csv.DictReader(StringIO(capture.value.path().read_text())))
+        assert (row["approved_quantity"], row["sheet_revision"]) == ("7", "3")
 
 
 def check_session(page, url, root):
