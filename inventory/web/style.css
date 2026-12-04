@@ -55,6 +55,7 @@ summary{min-height:44px;padding:9px 0;font-weight:600}
 .barcode{width:28px;height:22px;display:inline-block;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 22'%3E%3Cpath stroke='%234f5b3a' d='M1 0v22m4-22v22m6-22v22m4-22v22m5-22v22m7-22v22'/%3E%3Cpath stroke='%234f5b3a' stroke-width='3' d='M8 0v22m9-22v22m7-22v22'/%3E%3C/svg%3E")}
 .session-name{flex:0 1 224px;min-width:90px}
 .session-name input{background:var(--paper);text-overflow:ellipsis}
+.session-name input:hover{border-color:var(--olive)}
 .command-progress{margin-left:auto;color:var(--ink-muted);font-size:13px}
 .local-chip,.chip{
   font-size:12px;line-height:1.25;padding:4px 7px;border:1px solid var(--rule-strong);border-radius:4px;

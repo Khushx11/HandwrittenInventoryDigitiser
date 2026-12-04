@@ -77,6 +77,80 @@ def check_sheet_switch(page, url):
     expect(page.locator(".sheet-tab")).to_have_count(2)
 
 
+def check_header_and_controls(browser, url, root):
+    with browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(url)
+        name = page.get_by_role("textbox", name="Session name")
+        expect(name).to_have_value(re.compile(r"^Stocktake · \d{1,2} \w{3} \d{4}$"))
+        name.fill("Stocktake · 3 Dec 2026")
+        name.press("Enter")
+        second = context.new_page()
+        second.goto(url)
+        expect(second.locator("#session-name")).to_have_value("Stocktake · 3 Dec 2026")
+        name.fill("Discard this edit")
+        name.press("Escape")
+        expect(name).to_have_value("Stocktake · 3 Dec 2026")
+        name.fill("Stocktake · 3 Dec 2026 · Warehouse")
+        name.press("Enter")
+        expect(second.locator("#session-name")).to_have_value("Stocktake · 3 Dec 2026 · Warehouse")
+        page.locator("#new-session").click()
+        page.locator("#session-register").select_option(label="Stocktake · 3 Dec 2026 · Warehouse")
+        expect(name).to_have_value("Stocktake · 3 Dec 2026 · Warehouse")
+        page.reload()
+        expect(name).to_have_value("Stocktake · 3 Dec 2026 · Warehouse")
+
+        page.locator("#help-button").click()
+        expect(page.locator("#help")).to_be_visible()
+        page.locator("#close-help").click()
+        expect(page.locator("#help")).to_be_hidden()
+        with page.expect_file_chooser() as chooser:
+            page.locator("#empty-import").click()
+        chooser.value.set_files({"name": "invalid.png", "mimeType": "image/png", "buffer": b"invalid"})
+        page.locator("#process").click()
+        expect(page.locator("#recovery")).to_be_visible()
+        page.locator("#recover-import").click()
+        expect(page.locator("#process")).to_be_focused()
+
+        page.locator("#capture").click()
+        with page.expect_file_chooser() as chooser:
+            page.locator("#capture-upload").click()
+        chooser.value.set_files(root / "examples" / "ambiguous.png")
+        page.locator("#process").click()
+        expect(page.locator("#status")).to_contain_text("Extraction complete")
+        page.locator("#next-flagged").click()
+        page.locator("#crop-help").click()
+        expect(page.locator("#crop-tip")).to_be_visible()
+        page.locator("#crop-help").click()
+        expect(page.locator("#crop-tip")).to_be_hidden()
+        page.locator("#original").click()
+        expect(page.locator("#original")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#original-note")).to_be_visible()
+        page.locator("#aligned").click()
+        expect(page.locator("#original-note")).to_be_hidden()
+        picture = page.get_by_role("img", name="Aligned stocktake sheet")
+        page.locator("#actual").click()
+        expect(picture).to_have_css("width", re.compile(r"px$"))
+        width = picture.evaluate("img => img.getBoundingClientRect().width")
+        page.locator("#zoom-in").click()
+        assert picture.evaluate("img => img.getBoundingClientRect().width") > width
+        page.locator("#zoom-out").click()
+        assert abs(picture.evaluate("img => img.getBoundingClientRect().width") - width) <= 1
+        page.locator("#fit").click()
+        assert picture.evaluate("img => img.getBoundingClientRect().width") <= page.locator("#pan").evaluate("el => el.clientWidth") + 1
+
+        page.locator("#filter").select_option("all")
+        page.get_by_role("button", name=re.compile(r"Row 4 ·")).click()
+        page.locator("#quantity").fill("13")
+        page.locator("#approve").click()
+        expect(page.locator("#row-state")).to_have_text("Approved")
+        page.locator("#undo").click()
+        expect(page.locator("#review-status")).to_have_text("Previous row state restored.")
+        page.locator("#export-menu summary").click()
+        page.locator("#review-unresolved").click()
+        expect(page.locator("#selected")).to_contain_text("Review row 1")
+
+
 def check_desk_hardening(browser, url, root):
     from time import monotonic
     from PIL import Image, ImageDraw
@@ -260,6 +334,10 @@ def check_session(page, url, root):
         page.get_by_label("SKU", exact=True).fill("0074")
         expect(page.locator("#field-message")).to_contain_text("Already approved on this sheet")
         expect(page.get_by_role("button", name="Approve row")).to_be_disabled()
+        page.locator("#combine-help").click()
+        expect(page.locator("#combine-instructions")).to_be_visible()
+        page.locator("#inspect-approved").click()
+        expect(page.locator("#selected")).to_contain_text("Review row 1")
     page.reload()
     expect(page.locator(".sheet-tab")).to_have_count(2)
     expect(page.locator("#session-summary")).to_contain_text("2 approved rows")
@@ -299,6 +377,10 @@ def check_session(page, url, root):
     page.get_by_role("button", name=re.compile(r"Row 1 ·")).click()
     expect(page.locator("#mobile-crops canvas").first).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.locator("#close-editor").click()
+    expect(page.locator("#mobile-crops")).to_be_hidden()
+    page.locator('[data-step="export"]').click()
+    expect(page.locator("#export-menu")).to_have_attribute("open", "")
 
 
 def check_disagreement(page, url):
@@ -345,7 +427,7 @@ def run(url, record, check_touching=False):
         caption(page, "The sheet is aligned and recognised locally. Each row retains its OCR output and source cells.", 11, record)
         page.get_by_label("Filter rows").select_option("attention")
         target = page.get_by_role("button", name="Row 4", exact=False)
-        expect(target).to_contain_text("unreadable")
+        expect(target).to_contain_text(re.compile("unreadable", re.IGNORECASE))
         if record:
             target.scroll_into_view_if_needed()
         target.focus()
@@ -415,6 +497,7 @@ def run(url, record, check_touching=False):
             check_disagreement(context.new_page(), url)
             check_concurrent_tabs(browser, url, root)
             check_desk_hardening(browser, url, root)
+            check_header_and_controls(browser, url, root)
         if check_touching:
             page.get_by_label("Example condition").select_option("crowded")
             page.get_by_role("button", name="Load labelled example").click()

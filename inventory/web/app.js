@@ -100,8 +100,11 @@ function refreshRegister() {
   if (!Array.isArray(saved?.sessions)) return false;
   const previous = session.sheets.map(entry => entry.id).join(',');
   const previousSessions = sessions.length;
+  const previousName = session.name;
   const shared = saved.sessions.find(item => item.id === session.id);
   if (shared) {
+    session.name = shared.name;
+    if (document.activeElement !== $('session-name')) $('session-name').value = session.name;
     session.removed = [...new Set([...(shared.removed || []), ...(session.removed || [])])];
     session.sheets = mergeSheets(shared.sheets, session.sheets).filter(entry => !session.removed.includes(entry.id));
     if (session.active && !session.sheets.some(entry => entry.id === session.active)) {
@@ -109,9 +112,11 @@ function refreshRegister() {
     }
   }
   for (const item of saved.sessions) {
-    if (!sessions.some(entry => entry.id === item.id)) sessions.push(item);
+    const index = sessions.findIndex(entry => entry.id === item.id);
+    if (index < 0) sessions.push(item);
+    else if (item.id !== session.id) sessions[index] = item;
   }
-  return session.sheets.map(entry => entry.id).join(',') !== previous || sessions.length !== previousSessions;
+  return session.sheets.map(entry => entry.id).join(',') !== previous || sessions.length !== previousSessions || session.name !== previousName;
 }
 window.addEventListener('storage', event => {
   if (event.key === sessionKey && refreshRegister()) {
@@ -328,7 +333,7 @@ async function restore() {
     } else loadErrors.set(sheet, result.reason.message);
   });
   restoring = false;
-  if (!ids.includes(session.active)) session.active = ids[0] || null;
+  if (!session.sheets.some(entry => entry.id === session.active)) session.active = session.sheets[0]?.id ?? null;
   render();
   persist();
 }
@@ -341,12 +346,25 @@ $('remove-sheet').addEventListener('click', async () => {
   await openSheet(session.sheets[0]?.id ?? null, false);
   $('status').textContent = 'Sheet removed from this session. Its local review history was retained.';
 });
-$('session-name').value = session.name;
-$('session-name').addEventListener('change', () => {
-  session.name = $('session-name').value.trim() || 'Untitled session';
-  $('session-name').value = session.name;
-  persist({name: session.name});
+const sessionName = $('session-name');
+function commitSessionName() {
+  const name = sessionName.value.trim() || 'Untitled session';
+  sessionName.value = name;
+  if (name === session.name) return;
+  session.name = name;
+  persist({name});
   renderSession();
+}
+sessionName.value = session.name;
+sessionName.addEventListener('change', commitSessionName);
+sessionName.addEventListener('blur', () => { sessionName.value = session.name; });
+sessionName.addEventListener('keydown', event => {
+  if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') sessionName.value = session.name;
+  else commitSessionName();
+  sessionName.blur();
 });
 $('new-session').addEventListener('click', () => switchSession(newSession()));
 $('session-register').addEventListener('change', () => switchSession(sessions.find(item => item.id === $('session-register').value)));
