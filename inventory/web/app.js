@@ -29,12 +29,66 @@ let files = [], points = [], previewUrl, imageGeneration = 0, isOriginal = false
 const mobile = matchMedia('(max-width:799px)');
 const current = () => reports.get(session.active);
 const activeRow = () => current()?.report.rows.find(row => row.id === selected);
+const revisionOf = result => result?.report.revision ?? 0;
 const base = id => '/api/sheets/' + id;
+const sheetExportUrl = (result, format) => base(result.sheet) + '/' + format + '?revision=' + revisionOf(result);
 const resolved = row => Boolean(row.verified || row.exclusion_reason);
-const persist = () => {
-  try { localStorage.setItem(sessionKey, JSON.stringify({active: session.id, sessions})); }
-  catch { $('status').textContent = 'Browser storage is unavailable. Keep this tab open to retain the session list.'; }
-};
+function mergeSheets(known, additions) {
+  const entries = new Map(known.map(entry => [entry.id, entry]));
+  for (const entry of additions) {
+    if (!entries.has(entry.id)) entries.set(entry.id, entry);
+  }
+  return [...entries.values()];
+}
+
+async function persist(patch = {}) {
+  const snapshot = structuredClone(session);
+  const save = () => {
+    const saved = storage(sessionKey);
+    const register = Array.isArray(saved?.sessions) ? saved.sessions : [];
+    const existing = register.find(item => item.id === snapshot.id);
+    const updated = existing
+      ? {...existing, sheets: mergeSheets(existing.sheets, snapshot.sheets)}
+      : snapshot;
+    if ('name' in patch) updated.name = patch.name;
+    if ('active' in patch) updated.active = patch.active;
+    if (patch.distinctSku) {
+      updated.distinct = {...updated.distinct, [patch.distinctSku]: patch.distinctKey};
+    }
+    if (patch.exportedSheet) {
+      const entry = updated.sheets.find(item => item.id === patch.exportedSheet);
+      if (entry) entry.exportedRevision = Math.max(entry.exportedRevision ?? 0, patch.exportedRevision);
+    }
+    const next = register.filter(item => item.id !== updated.id);
+    const previousIndex = register.findIndex(item => item.id === updated.id);
+    next.splice(previousIndex < 0 ? next.length : previousIndex, 0, updated);
+    localStorage.setItem(sessionKey, JSON.stringify({
+      active: patch.activate || !saved?.active ? updated.id : saved.active, sessions: next,
+    }));
+  };
+  try {
+    if (navigator.locks) await navigator.locks.request(sessionKey, save);
+    else save();
+  } catch {
+    $('status').textContent = 'Browser storage is unavailable. Keep this tab open to retain the session list.';
+  }
+}
+
+function refreshRegister() {
+  const saved = storage(sessionKey);
+  if (!Array.isArray(saved?.sessions)) return false;
+  const previousLength = session.sheets.length;
+  const previousSessions = sessions.length;
+  const shared = saved.sessions.find(item => item.id === session.id);
+  if (shared) session.sheets = mergeSheets(shared.sheets, session.sheets);
+  for (const item of saved.sessions) {
+    if (!sessions.some(entry => entry.id === item.id)) sessions.push(item);
+  }
+  return session.sheets.length !== previousLength || sessions.length !== previousSessions;
+}
+window.addEventListener('storage', event => {
+  if (event.key === sessionKey && refreshRegister()) renderSession();
+});
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -105,7 +159,7 @@ $('review-duplicate').addEventListener('click', () => {
     if (dialog.returnValue !== 'confirm' || !checkbox.checked || session.id !== currentSession || conflicts().keys.get(sku) !== key) return;
     session.distinct ||= {};
     session.distinct[sku] = key;
-    persist();
+    persist({distinctSku: sku, distinctKey: key});
     renderSession();
     $('status').textContent = 'Verified separate counts for SKU ' + sku + '.';
   }, {once: true});
@@ -170,7 +224,8 @@ async function openSheet(id, navigate = true) {
   isOriginal = false;
   zoom = null;
   if (navigate) { applyStep('inspect'); togglePanel('rail', false); $('recovery').hidden = true; }
-  persist();
+  await persist({active: id, activate: true});
+  if (serial !== opening) return;
   render();
   if (!id) return;
   try {
@@ -196,8 +251,11 @@ async function restore() {
   const results = await Promise.allSettled(ids.map(id => api(base(id))));
   if (session.id !== id) return;
   results.forEach((result, index) => {
-    if (result.status === 'fulfilled') reports.set(ids[index], result.value);
-    else loadErrors.set(ids[index], result.reason.message);
+    const sheet = ids[index];
+    if (result.status === 'fulfilled') {
+      if (!reports.has(sheet) || revisionOf(reports.get(sheet)) <= revisionOf(result.value)) reports.set(sheet, result.value);
+      loadErrors.delete(sheet);
+    } else loadErrors.set(sheet, result.reason.message);
   });
   restoring = false;
   if (!ids.includes(session.active)) session.active = ids[0] || null;
@@ -208,7 +266,7 @@ $('session-name').value = session.name;
 $('session-name').addEventListener('change', () => {
   session.name = $('session-name').value.trim() || 'Untitled session';
   $('session-name').value = session.name;
-  persist();
+  persist({name: session.name});
   renderSession();
 });
 $('new-session').addEventListener('click', () => switchSession(newSession()));
@@ -224,7 +282,7 @@ function switchSession(next) {
   $('session-name').value = session.name;
   $('status').textContent = '';
   $('recovery').hidden = true;
-  persist();
+  persist({activate: true});
   applyStep('session');
   render();
   restore();
@@ -293,18 +351,23 @@ async function importFiles() {
         if (file.size > 10_000_000) throw new Error('Choose an image under 10 MB.');
         const buffer = await file.arrayBuffer();
         const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))].map(byte => byte.toString(16).padStart(2, '0')).join('');
-        const duplicate = session.sheets.find(entry => entry.hash === hash);
-        if (duplicate) {
-          notes.push(`${file.name}: duplicate of ${duplicate.name} (identical file).`);
-          last = duplicate.id;
-          continue;
-        }
-        const result = await post('/api/sheets', {...options, image: await encode(file)});
-        session.sheets.push({id: result.sheet, name: file.name, hash});
-        reports.set(result.sheet, result);
-        last = result.sheet;
-        persist();
-        renderSession();
+        const add = async () => {
+          refreshRegister();
+          const duplicate = session.sheets.find(entry => entry.hash === hash);
+          if (duplicate) {
+            notes.push(`${file.name}: duplicate of ${duplicate.name} (identical file).`);
+            return duplicate.id;
+          }
+          const result = await post('/api/sheets', {...options, image: await encode(file)});
+          session.sheets.push({id: result.sheet, name: file.name, hash});
+          reports.set(result.sheet, result);
+          await persist();
+          refreshRegister();
+          renderSession();
+          return result.sheet;
+        };
+        const lock = sessionKey + ':import:' + session.id + ':' + hash;
+        last = navigator.locks ? await navigator.locks.request(lock, add) : await add();
       } catch (error) { notes.push(`${file.name}: ${error.message}`); }
     }
     if (last) await openSheet(last);
@@ -498,7 +561,7 @@ function syncControls() {
   $('total-form').querySelector('button').disabled = saving;
   const csv = $('download-csv'), json = $('download-json');
   for (const [format, link, available] of [['csv', csv, result?.csv_available], ['json', json, result]]) {
-    if (available && !saving) link.href = base(result.sheet) + '/' + format;
+    if (available && !saving) link.href = sheetExportUrl(result, format);
     else link.removeAttribute('href');
     link.setAttribute('aria-disabled', String(!available || saving));
   }
@@ -517,7 +580,8 @@ function renderHistory(report) {
 function render() {
   const result = current(), report = result?.report;
   const entry = session.sheets.find(item => item.id === session.active);
-  $('sheet-state').textContent = entry?.exportedRevision === report?.revision && entry?.exportedRevision != null ? 'Exported' : stateLabel(result);
+  const exported = result && entry?.exportedRevision === revisionOf(result);
+  $('sheet-state').textContent = exported ? 'Exported' : stateLabel(result);
   $('sheet-state').className = 'chip ' + (result?.export_status || 'draft');
   $('source-content').hidden = !result;
   $('empty').hidden = Boolean(result) || !$('recovery').hidden;
@@ -779,28 +843,31 @@ for (const format of ['json', 'csv']) {
     event.preventDefault();
     const result = current();
     if (!result || pending.has(result.sheet) || (format === 'csv' && !result.csv_available)) return;
-    const revision = result.report.revision ?? 0;
-    let url = base(result.sheet) + '/' + format;
+    const revision = revisionOf(result);
+    let url = sheetExportUrl(result, format);
+    const stillCurrent = () => current()?.sheet === result.sheet &&
+      revisionOf(current()) === revision && !pending.has(result.sheet);
     if (result.export_status === 'mismatch') {
       const allowed = await confirmExport(
         `Approved sum differs from the printed total by ${result.reconciliation.difference} units. Export this revision anyway?`,
         'I reviewed this mismatch and confirm exporting this revision.');
-      if (!allowed || current()?.sheet !== result.sheet || current().report.revision !== revision) return;
-      url += '?confirm_revision=' + revision;
+      if (!allowed || !stillCurrent()) return;
+      url += '&confirm_revision=' + revision;
     }
     try {
       const response = await fetch(url);
       if (!response.ok) throw new Error((await response.json()).error);
       // A navigation during a request should never download a file for the previous sheet.
-      if (current()?.sheet !== result.sheet || current().report.revision !== revision) return;
+      if (!stillCurrent()) return;
       const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || `stocktake-${result.export_status}.${format}`;
       const blob = await response.blob();
-      if (current()?.sheet !== result.sheet || current().report.revision !== revision) return;
+      if (!stillCurrent()) return;
       download(blob, filename);
       $('export-menu').open = false;
-      session.sheets.find(entry => entry.id === result.sheet).exportedRevision = revision;
+      const entry = session.sheets.find(item => item.id === result.sheet);
+      entry.exportedRevision = revision;
       $('sheet-state').textContent = 'Exported';
-      persist();
+      await persist({exportedSheet: entry.id, exportedRevision: revision});
     } catch (error) { $('export-status').textContent = error.message; }
   });
 }
@@ -869,6 +936,7 @@ function reportContent(stats, time) {
 }
 async function exportSession(kind) {
   if (sessionExportBusy()) return;
+  refreshRegister();
   const id = session.id;
   const entries = [...session.sheets];
   restoring = true;

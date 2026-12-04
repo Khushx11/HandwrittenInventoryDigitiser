@@ -1,6 +1,7 @@
 """Exercise the complete browser review path against a running local app."""
 import argparse
 import csv
+import json
 import re
 from io import StringIO
 from pathlib import Path
@@ -67,13 +68,68 @@ def check_sheet_switch(page, url):
     }""")
     expect(page.locator("#download-json")).to_have_attribute("href", new_json)
     expect(page.locator("#download-csv")).to_have_attribute("aria-disabled", "true")
-    assert page.request.get(url.rstrip("/") + old_json).json()["approved"][0]["sku"] == "0642"
+    assert page.request.get(url.rstrip("/") + old_json.split("?")[0] + "?revision=1").json()["approved"][0]["sku"] == "0642"
     assert not page.request.get(url.rstrip("/") + new_json).json()["approved"]
     expect(page.locator(".sheet-tab")).to_have_count(2)
     page.get_by_label("Example condition").select_option("blur")
     page.get_by_role("button", name="Load labelled example").click()
     expect(page.locator("#status")).to_contain_text("duplicate of")
     expect(page.locator(".sheet-tab")).to_have_count(2)
+
+
+def check_concurrent_tabs(browser, url, root):
+    with browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True) as context:
+        first = context.new_page()
+        first.goto(url)
+        first.locator("#session-name").fill("Concurrent review")
+        first.locator("#session-name").press("Tab")
+        second = context.new_page()
+        second.goto(url)
+        expect(second.locator("#session-name")).to_have_value("Concurrent review")
+
+        for page, name in ((first, "ambiguous.png"), (second, "clean.png")):
+            page.locator("#file").set_input_files(root / "examples" / name)
+            page.locator("#process").click()
+        for page in (first, second):
+            expect(page.locator("#status")).to_contain_text("Extraction complete", timeout=30000)
+        first.reload()
+        expect(first.locator(".sheet-tab")).to_have_count(2)
+        first.locator(".sheet-tab").filter(has_text="clean.png").click()
+        expect(first.locator("#sheet-heading")).to_have_text("clean.png")
+        first.locator("#export-menu summary").click()
+        with first.expect_download() as capture:
+            first.get_by_role("link", name="Export JSON").click()
+        fresh = capture.value
+        assert fresh.suggested_filename == "stocktake-partial.json"
+        assert not json.loads(fresh.path().read_text())["approved"]
+        expect(first.locator("#sheet-state")).to_have_text("Exported")
+
+        first.get_by_role("button", name=re.compile(r"Row 1 ·")).click()
+        first.locator("#sku").fill("0074")
+        first.locator("#quantity").fill("0")
+        first.locator("#approve").click()
+        expect(first.locator("#row-state")).to_have_text("Approved")
+        stale_url = first.locator("#download-csv").get_attribute("href")
+        assert stale_url and stale_url.endswith("?revision=1")
+        endpoint = url.rstrip("/") + stale_url.split("/csv")[0] + "/review"
+        assert second.request.post(endpoint, data={"row": 1, "revision": 1, "action": "reopen"}).ok
+        assert second.request.post(endpoint, data={
+            "row": 1, "revision": 2, "action": "approve", "sku": "0074", "quantity": "7",
+        }).ok
+        expect(first.locator("#stats")).to_contain_text("Approved sum 0")
+        first.locator("#export-menu summary").click()
+        first.locator("#download-csv").click()
+        expect(first.locator("#export-status")).to_contain_text("Reopen the sheet before exporting")
+        assert first.request.get(url.rstrip("/") + stale_url.split("?")[0]).status == 409
+        assert first.request.get(url.rstrip("/") + stale_url).status == 409
+        assert first.request.get(url.rstrip("/") + stale_url.replace("/csv", "/json")).status == 409
+        first.locator(".sheet-tab").filter(has_text="clean.png").click()
+        expect(first.locator("#stats")).to_contain_text("Approved sum 7")
+        first.locator("#export-menu summary").click()
+        with first.expect_download() as capture:
+            first.get_by_role("link", name="Export CSV").click()
+        row = next(csv.DictReader(StringIO(capture.value.path().read_text())))
+        assert (row["sku"], row["quantity"]) == ("0074", "7")
 
 
 def check_session(page, url, root):
@@ -238,7 +294,7 @@ def run(url, record, check_touching=False):
             assert href
             blocked = page.request.get(url.rstrip("/") + href)
             assert blocked.status == 409
-            assert page.request.get(url.rstrip("/") + href + "?confirm_revision=0").status == 409
+            assert page.request.get(url.rstrip("/") + href + "&confirm_revision=0").status == 409
             page.locator("#export-menu summary").click()
             csv_link.click()
             expect(page.get_by_role("button", name="Confirm", exact=True)).to_be_disabled()
@@ -256,6 +312,7 @@ def run(url, record, check_touching=False):
             check_sheet_switch(page, url)
             check_session(context.new_page(), url, root)
             check_disagreement(context.new_page(), url)
+            check_concurrent_tabs(browser, url, root)
         if check_touching:
             page.get_by_label("Example condition").select_option("crowded")
             page.get_by_role("button", name="Load labelled example").click()

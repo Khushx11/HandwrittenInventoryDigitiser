@@ -28,3 +28,25 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(updated["verified_total"], 14)
             self.assertEqual(updated["total"]["raw"], "0")
             self.assertEqual(updated["history"][0]["after"], 14)
+
+    def test_report_and_history_use_one_read_snapshot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            reader, writer = Store(folder), Store(folder)
+            sheet = reader.add(Image.new("RGB", (100, 100)), report())
+            with reader.connect() as connection:
+                connection.execute("PRAGMA journal_mode = WAL")
+            read = reader.read
+
+            def read_before_concurrent_approval(connection, sheet_id):
+                snapshot = read(connection, sheet_id)
+                writer.update(sheet, 1, "0012", "7", 0, "approve")
+                return snapshot
+
+            reader.read = read_before_concurrent_approval
+            before = reader.get(sheet)
+            self.assertIsNone(before["rows"][0]["verified"])
+            self.assertEqual(before["history"], [])
+            after = writer.get(sheet)
+            self.assertEqual(after["revision"], 1)
+            self.assertEqual(after["rows"][0]["verified"]["quantity"], 7)
+            self.assertEqual(after["history"][0]["after"]["quantity"], 7)

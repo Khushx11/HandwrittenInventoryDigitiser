@@ -25,12 +25,12 @@ Formerly Handwritten Inventory Sheet Digitiser.
 | Workspace | Local stocktake session verification desk |
 | Input | PNG, JPEG or WebP up to 10 MB per image |
 | Sheet format | Two ruled columns, a header and a final total row. The total may be blank. |
-| Session support | Multiple sheets with recovery after reload in the same browser |
+| Session support | Multiple sheets with recovery after reload in the same browser. Current browsers serialise session updates across tabs. |
 | Review | Exception-first. Every exported count requires explicit human approval. |
 | Output | Sheet CSV or JSON, session CSV and a printable review record |
 | Storage | SQLite review history and local scan files. Session register stored in the browser. |
 | Server | Loopback only. Conservative desk on port 8013 and offline baseline on port 8010. |
-| Verification | 20 Python tests and a Chromium workflow |
+| Verification | 21 Python tests and a Chromium workflow |
 
 ## What the desk does
 
@@ -172,7 +172,7 @@ The stress table compares **two MLPs**. The 52.8% result in the summary comes fr
 | Repeated SKU review and explicit confirmation of distinct counts | Long sessions and operational use across devices |
 | Sheet and session reconciliation, CSV export and print | Natural stocktake photographs across lighting and paper types |
 | Writer-held-out composites and official isolated-digit tests | False-accept rate on a large labelled set of full stocktake photos |
-| 20 Python tests, Chromium workflow and six viewport-width checks | Broader stocktake layouts and field conditions |
+| 21 Python tests, Chromium workflow and six viewport-width checks | Broader stocktake layouts and field conditions |
 
 The sheet benchmark composites stylus strokes onto generated tables. The measurements inform review design. Accuracy on naturally photographed stocktake sheets remains unverified.
 
@@ -192,7 +192,7 @@ The sheet benchmark composites stylus strokes onto generated tables. The measure
 | Ready to export | Every sheet matches a reviewer-confirmed total and repeated counts are resolved | `stocktake-session-reconciled.csv` |
 | Exported | Download confirmation for the file just produced. The file keeps its reconciliation state. | State remains in the filename |
 
-A sheet mismatch requires explicit confirmation for the current revision. An incomplete session CSV requires acknowledgement and contains approved records only. CSV becomes available after the first approval. Use JSON for a sheet with no approved rows. SKU values retain leading zeros on disk. Select **text** for the SKU column when importing into a spreadsheet. The printed total never fills a missing quantity.
+Sheet downloads are bound to the revision displayed in the desk. If another tab saved a change, reopen the sheet to review that revision before exporting. A mismatch requires explicit confirmation for that revision. An incomplete session CSV requires acknowledgement and contains approved records only. CSV becomes available after the first approval. Use JSON for a sheet with no approved rows. SKU values retain leading zeros on disk. Select **text** for the SKU column when importing into a spreadsheet. The printed total never fills a missing quantity.
 
 <img src="docs/demo/print-record.png" width="820" alt="Printable verification record showing sheet totals, approved rows, model identifiers and unresolved row IDs for a multi-sheet session.">
 
@@ -221,7 +221,7 @@ python -m inventory.writer_benchmark /tmp/uji-pen.zip --output /tmp/sheetproof-w
 python -m unittest discover -s tests -v
 ```
 
-The Python suite and [Chromium workflow](tests/browser_smoke.py) cover batch import, reload, duplicate resolution, unreadable and disputed fields, mismatch confirmation, leading-zero CSV exports and the print record. See [evaluation details](docs/evaluation.md) and [additional model reproduction](docs/additional-handwriting.md).
+The Python suite and [Chromium workflow](tests/browser_smoke.py) cover batch import, reload, duplicate resolution, unreadable and disputed fields, mismatch confirmation, leading-zero CSV exports, the print record, revision-zero JSON and concurrent-tab session recovery and export checks. See [evaluation details](docs/evaluation.md) and [additional model reproduction](docs/additional-handwriting.md).
 
 ## Credits
 

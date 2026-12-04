@@ -50,12 +50,17 @@ class Store:
             raise KeyError("Sheet not found.")
         return json.loads(result[0])
 
+    @staticmethod
+    def history(connection, sheet):
+        return [json.loads(event) for (event,) in connection.execute(
+            "SELECT event FROM history WHERE sheet = ? ORDER BY sequence", (sheet,))]
+
     def get(self, sheet):
         with self.connect() as connection:
+            connection.execute("BEGIN")
             report = self.read(connection, sheet)
-            report["history"] = [json.loads(event) for (event,) in connection.execute(
-                "SELECT event FROM history WHERE sheet = ? ORDER BY sequence", (sheet,))]
-        return report
+            report["history"] = self.history(connection, sheet)
+            return report
 
     def update(self, sheet, row_id, sku, quantity, revision, action, reason=None):
         with self.connect() as connection:
@@ -87,4 +92,5 @@ class Store:
                      "time": datetime.now(timezone.utc).isoformat()}
             connection.execute("UPDATE sheets SET report = ? WHERE id = ?", (json.dumps(report), sheet))
             connection.execute("INSERT INTO history (sheet, event) VALUES (?, ?)", (sheet, json.dumps(event)))
-        return self.get(sheet)
+            report["history"] = self.history(connection, sheet)
+            return report

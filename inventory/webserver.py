@@ -102,7 +102,13 @@ def handler_for(store, classifier=None):
                                       HTTPStatus.CONFLICT)
                             return
                         revision = str(report.get("revision", 0))
-                        if state == "mismatch" and parse_qs(request.query).get("confirm_revision") != [revision]:
+                        query = parse_qs(request.query, keep_blank_values=True)
+                        expected_revision = query.get("revision", query.get("confirm_revision"))
+                        if expected_revision != [revision]:
+                            self.json({"error": "This sheet changed or the export revision is missing. Reopen the sheet before exporting."},
+                                      HTTPStatus.CONFLICT)
+                            return
+                        if state == "mismatch" and query.get("confirm_revision") != [revision]:
                             self.json({"error": "Totals do not match. Confirm the current revision before exporting."},
                                       HTTPStatus.CONFLICT)
                             return
